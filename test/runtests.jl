@@ -57,6 +57,8 @@ end
     take_runs()
 end
 
+include("stations.jl")
+
 @testset "Aqua" begin
     Aqua.test_all(JulixBase; persistent_tasks = false)
 end

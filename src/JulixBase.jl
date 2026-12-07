@@ -1,22 +1,34 @@
 """
     JulixBase
 
-The session layer of Julix: `clear`/`clc` session events, and the bridge that hands work to
-Paperboat (`simulate` builds a run request for a station). It does not plot, solve or integrate;
-plotting is JulixPlot's, simulation Paperboat's. Optimization: CasADiNative.jl.
+The session layer of Julix: `clear`/`clc` session events, the bridge that hands work to Paperboat
+(`simulate` builds a run request for a station), and stations in Julia: `Station("x.pst")` runs a
+station package's own module (station.wasm) in Wasmtime, the same bits as Simplicial. It does not
+plot; plotting is JulixPlot's. Optimization: CasADiNative.jl.
 
 The kernel collects what a statement recorded with `take_events` and `take_runs`.
 """
 module JulixBase
 
 using JSON3
+using SHA: SHA
+using TOML: TOML
+using Artifacts: Artifacts
+using Libdl: Libdl
+using Downloads: Downloads
+using p7zip_jll: p7zip_jll
+using ZipArchives: ZipArchives
 
 export clear, clc, open_example
 export simulate, SimulationRequest, run_json
 export take_events, take_runs, reset_queues!
+export Station, StationSystem, StationError, WasmtimeError, rhs, output, matrices
 
 include("session.jl")
 include("simulate.jl")
+include("wasmtime.jl")
+include("cache.jl")
+include("station.jl")
 
 """`reset_queues!()`: drop every recorded event and run (a kernel `reset`)."""
 function reset_queues!()

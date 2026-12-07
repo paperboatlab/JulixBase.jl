@@ -1,0 +1,34 @@
+[[wasmtime]]
+arch = "x86_64"
+git-tree-sha1 = "db77ed833ef72133603663b91163bbb12c7d6d9a"
+libc = "glibc"
+os = "linux"
+
+    [[wasmtime.download]]
+    sha256 = "e19c436df3926a5e7010fd2540e21e6d6d6e4542278bb4e8a332c8020844b8b6"
+    url = "https://github.com/bytecodealliance/wasmtime/releases/download/v48.0.11/wasmtime-v48.0.11-x86_64-linux-c-api.tar.xz"
+[[wasmtime]]
+arch = "aarch64"
+git-tree-sha1 = "74863fa1ac0f685c0ecdc5f152111f86e6839815"
+libc = "glibc"
+os = "linux"
+
+    [[wasmtime.download]]
+    sha256 = "38131da38244a637381e984a5423272f0049a89c0153cfd5e13ceee057d017b4"
+    url = "https://github.com/bytecodealliance/wasmtime/releases/download/v48.0.11/wasmtime-v48.0.11-aarch64-linux-c-api.tar.xz"
+[[wasmtime]]
+arch = "x86_64"
+git-tree-sha1 = "e95315e5ee5e64e4f1270697ff9c56c0012a3417"
+os = "macos"
+
+    [[wasmtime.download]]
+    sha256 = "a8b4282ed019176508a08354e185035ad7c5730919f254c9aa5fecc2f0577cb4"
+    url = "https://github.com/bytecodealliance/wasmtime/releases/download/v48.0.11/wasmtime-v48.0.11-x86_64-macos-c-api.tar.xz"
+[[wasmtime]]
+arch = "aarch64"
+git-tree-sha1 = "91c572cdeeb01760a61bbe119eca197b6cc7cad1"
+os = "macos"
+
+    [[wasmtime.download]]
+    sha256 = "b9136e7a23ba1755546630808ebee3a23492f27acfdf9eb0630a582738bcede4"
+    url = "https://github.com/bytecodealliance/wasmtime/releases/download/v48.0.11/wasmtime-v48.0.11-aarch64-macos-c-api.tar.xz"
