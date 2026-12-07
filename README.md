@@ -18,9 +18,25 @@ clear()
 simulate(graph; duration=5) # graph.run request for a Paperboat station
 ```
 
+## Stations
+
+`Station("x.pst")` runs a station package's own module (`station.wasm`, the station ABI) in Wasmtime 48.0.11, the
+runtime and settings Simplicial's station host uses, so a station computes the same bits in Julia as in Simplicial:
+
+```julia
+st = Station("stations/MotorMSDLumped.pst")   # its model, as a dynamical system
+st.states, st.inputs, st.outputs, st.parameters
+rhs(st, 0.0, st.x0, [1.0])                     # f(t, x, u), computed by the module
+```
+
+Wasmtime is upstream's own release, pinned by sha256 (`Artifacts.toml`; on Windows fetched at first use with the
+same pin). Compiled modules are cached in `<PAPERBOAT_HOME>/cache/modules`, shared with Paperboat's station host
+(paperboat's `docs/runtime.md`).
+
 ## Check
 
 ```sh
+test/make_stations.sh <simplicial commit> test/stations   # the stations the tests run (CI's stations job)
 julia --project=. -e 'using Pkg; Pkg.test()'
 ```
 

@@ -1,11 +1,41 @@
 name: ci
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 jobs:
-  julia:
+  # The stations the tests run, packed as Simplicial packs them: QA's MotorMSDLumped and MotorMSDPID (simplicial's
+  # engine/bench) and simplicial's test station (a linear tank), their modules (station.wasm, station ABI 2) built
+  # with simplicial's own pinned toolchain at SIMPLICIAL_COMMIT, with the bench's flows and digests
+  # (engine/bench/identity.txt). Until paperboat's build image carries ABI 2 (paperboat v0.4.0), then from it.
+  stations:
     runs-on: ubuntu-24.04
+    env:
+      SIMPLICIAL_COMMIT: b090aba9d0fed8e741f7914b4f178623e7fb175f
     steps:
       - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: stations
+          key: stations-${{ env.SIMPLICIAL_COMMIT }}-${{ hashFiles('test/make_stations.sh') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: sudo apt-get install -y -qq ninja-build >/dev/null && JOBS=4 test/make_stations.sh "$SIMPLICIAL_COMMIT" "$PWD/stations"
+      - uses: actions/upload-artifact@v4
+        with: { name: stations, path: stations }
+  julia:
+    needs: stations
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: stations, path: test/stations }
       - uses: julia-actions/setup-julia@v2
         with: { version: "1.11" }
       - uses: julia-actions/cache@v2
       - run: julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
+        env: { JULIXBASE_STATIONS: "${{ github.workspace }}/test/stations" }

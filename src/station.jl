@@ -1,0 +1,284 @@
+# Stations in Julia (J1, paperboat#298): a station package (.pst) carries its model as a WebAssembly module,
+# station.wasm, which Simplicial's station host and JulixBase both run in Wasmtime, through the station ABI
+# (simplicial's paperboat/system.h). The module computes every number; JulixBase moves doubles in and out.
+
+# Statuses and enums of paperboat/system.h
+const PB_OK = 0
+const PB_DONE = 1
+const PB_STATES, PB_INPUTS, PB_OUTPUTS, PB_PARAMETERS, PB_DISCRETE, PB_EVENTS = 0, 1, 2, 3, 4, 5
+const PB_KIND_ODE, PB_KIND_LINEAR = 0, 1
+const PB_STATUS = Dict(-1 => "a value that doesn't fit", -2 => "not in a state for that", -3 => "not found",
+                       -4 => "failed", -5 => "not supported")
+const ABIS = (1, 2)  # the station ABIs this package runs
+
+"""The station's module said no: its status and message (`pb_error`)."""
+struct StationError <: Exception
+    msg::String
+end
+Base.showerror(io::IO, e::StationError) = print(io, "StationError: ", e.msg)
+
+"""
+A station package loaded: its module in Wasmtime, opened on its descriptor. Loaded once per file (by its path and
+sha256); every `StationSystem` made from it shares the instance.
+"""
+mutable struct Station
+    path::String
+    name::String
+    version::String
+    sha256::String          # the .pst's
+    module_sha256::String
+    abi::Int
+    descriptor::String
+    types::Vector{String}   # the station's object types, as its descriptor lists them
+    instance::Instance
+    dead::Vector{Int32}     # system handles whose StationSystem was collected: freed at the next call
+    lock::ReentrantLock     # one thread in the module at a time
+end
+
+const STATIONS = Dict{Tuple{String, String}, Station}()
+
+function station_status(st::Station, r::Integer, what)
+    r >= 0 && return r
+    msg = text(st.instance, i32(st.instance, "pb_error"))
+    throw(StationError("$what: $(get(PB_STATUS, Int(r), "status $r"))$(isempty(something(msg, "")) ? "" : ": " * msg)"))
+end
+
+function free_dead!(st::Station)
+    while !isempty(st.dead)
+        call(st.instance, "pb_system_free", pop!(st.dead))
+    end
+end
+
+"""Calls into a station's module: one at a time, systems collected meanwhile freed first."""
+function inside(f, st::Station)
+    lock(st.lock) do
+        free_dead!(st)
+        f(st.instance)
+    end
+end
+
+# Reads a .pst: its PACKAGE.json, every file checked against its sha256, and the module's entry
+function read_pst(path::AbstractString)
+    bytes = read(path)
+    zip = ZipArchives.ZipReader(bytes)
+    names = ZipArchives.zip_names(zip)
+    "PACKAGE.json" in names || throw(StationError("$path is not a station package: PACKAGE.json missing"))
+    meta = JSON3.read(ZipArchives.zip_readentry(zip, "PACKAGE.json", String))
+    files = Dict{String, Vector{UInt8}}()
+    for item in get(meta, :files, [])
+        rel = String(item[:path])
+        data = ZipArchives.zip_readentry(zip, rel)
+        bytes2hex(SHA.sha256(data)) == item[:sha256] || throw(StationError("$path: $rel doesn't match its sha256 in PACKAGE.json"))
+        files[rel] = data
+    end
+    m = get(meta, :module, nothing)
+    m === nothing && throw(StationError("$path carries no station module (station.wasm): pack it again with Simplicial 0.2 or later"))
+    wasm = get(files, String(m[:path]), nothing)
+    wasm === nothing && throw(StationError("$path: its module $(m[:path]) isn't among its files"))
+    bytes2hex(SHA.sha256(wasm)) == m[:sha256] || throw(StationError("$path: its module doesn't match PACKAGE.json's sha256"))
+    abi = Int(m[:abi])
+    abi in ABIS || throw(StationError("$path: its module is for station ABI $abi; this JulixBase runs ABI $(join(ABIS, " and "))"))
+    haskey(files, "descriptor.toml") || throw(StationError("$path has no descriptor.toml"))
+    (; bytes, meta, wasm, abi, descriptor = String(files["descriptor.toml"]))
+end
+
+"""
+    load_station(path) -> Station
+
+The station package at `path`, loaded once: a later call with the same file (path and contents) returns the same.
+"""
+function load_station(path::AbstractString)
+    full = abspath(path)
+    pst = read_pst(full)
+    sha = bytes2hex(SHA.sha256(pst.bytes))
+    get!(STATIONS, (full, sha)) do
+        m = load_module(pst.wasm)
+        inst = Instance(m)
+        abi = i32(inst, "pb_abi")
+        abi in ABIS || throw(StationError("$path: its module says ABI $abi"))
+        st = Station(full, String(get(pst.meta, :name, splitext(basename(full))[1])), String(get(pst.meta, :version, "")),
+                     sha, m.sha256, abi, pst.descriptor, object_types(pst.descriptor), inst, Int32[], ReentrantLock())
+        inside(st) do inst
+            d = put(inst, pst.descriptor)
+            r = i32(inst, "pb_open", d, Int32(sizeof(pst.descriptor)))
+            free(inst, d)
+            station_status(st, r, "pb_open")
+        end
+        st
+    end
+end
+
+# The object types the descriptor's station lists, in its order, each once
+function object_types(descriptor::AbstractString)
+    d = TOML.parse(descriptor)
+    objects = get(get(d, "station", Dict()), "objects", [])
+    unique([String(o["type"]) for o in objects if haskey(o, "type")])
+end
+
+"""
+A station's dynamical system, made from its module with its props:
+
+    dx/dt = f(t, x, u)     x: states, u: inputs (with the parameters p, its props)
+    y     = g(t, x, u)     y: outputs
+
+`st.states`, `st.inputs`, `st.outputs`, `st.parameters` name them in the module's fixed order (the order of every
+vector JulixBase takes or gives), `st.units` gives their units, `st.kind` is `:ode` or `:linear`, `st.x0` the
+initial state and `st.p` the parameters' values. `rhs(st, t, x, u)` is f, `output(st, t, x, u)` is g.
+"""
+mutable struct StationSystem
+    station::Station
+    handle::Int32
+    type::String
+    props::Dict{String, Any}
+    states::Vector{String}
+    inputs::Vector{String}
+    outputs::Vector{String}
+    parameters::Vector{String}
+    discrete::Vector{String}
+    units::Dict{String, String}
+    kind::Symbol
+    events::Int
+    x0::Vector{Float64}
+    p::Vector{Float64}
+end
+
+function Base.show(io::IO, s::StationSystem)
+    print(io, "StationSystem(", repr(s.type), " of ", s.station.name, ": ", length(s.states), " states, ",
+          length(s.inputs), " inputs, ", length(s.outputs), " outputs, ", s.kind, ")")
+end
+
+function Base.show(io::IO, ::MIME"text/plain", s::StationSystem)
+    show(io, s)
+    for (label, list) in (("states", s.states), ("inputs", s.inputs), ("outputs", s.outputs), ("parameters", s.parameters))
+        isempty(list) && continue
+        print(io, "\n  ", label, ": ", join([isempty(get(s.units, n, "")) ? n : "$n [$(s.units[n])]" for n in list], ", "))
+    end
+end
+
+json_props(p::Nothing) = ""
+json_props(p::AbstractDict) = JSON3.write(Dict{String, Any}(string(k) => v for (k, v) in p))
+json_props(p::NamedTuple) = json_props(Dict(pairs(p)))
+
+"""
+    Station(path; p = nothing, type = nothing) -> StationSystem
+
+The station package (`.pst`) at `path` as a dynamical system: its model's object type (`type`, needed only when the
+station has several) made with props `p` (a NamedTuple or Dict, by the props' names; left out, its defaults). The
+package is read and its module compiled once per file (a compiled module is cached for the next session, shared with
+Paperboat's station host).
+
+```julia
+st = Station("stations/MotorMSDLumped.pst"; p = (k = 2.0,))
+st.states, st.inputs, st.outputs
+```
+"""
+function Station(path::AbstractString; p = nothing, type = nothing)
+    st = load_station(path)
+    props = json_props(p)
+    candidates = type === nothing ? st.types : [String(type)]
+    isempty(candidates) && throw(StationError("$(st.path): its descriptor's station lists no objects; give type = …"))
+    errors = String[]
+    for t in candidates
+        h = inside(st) do inst
+            a = put(inst, t)
+            b = isempty(props) ? Int32(0) : put(inst, props)
+            r = i32(inst, "pb_system_new", a, Int32(sizeof(t)), b, Int32(sizeof(props)))
+            free(inst, a); free(inst, b)
+            r <= 0 && push!(errors, "$t: " * something(text(inst, i32(inst, "pb_error")), ""))
+            r
+        end
+        h > 0 || continue
+        if type === nothing && length(candidates) > 1
+            inside(inst -> call(inst, "pb_system_free", h), st)
+            throw(StationError("$(st.path) has several object types ($(join(candidates, ", "))): give type = …"))
+        end
+        return make_system(st, h, t, p)
+    end
+    throw(StationError("$(st.path): no system: " * join(errors, "; ")))
+end
+
+function make_system(st::Station, h::Int32, type::String, p)
+    names(what) = inside(st) do inst
+        n = station_status(st, i32(inst, "pb_system_count", h, Int32(what)), "pb_system_count")
+        [something(text(inst, i32(inst, "pb_system_name", h, Int32(what), Int32(i))), "") for i in 0:n - 1]
+    end
+    units = Dict{String, String}()
+    lists = Dict{Int, Vector{String}}()
+    for what in (PB_STATES, PB_INPUTS, PB_OUTPUTS, PB_PARAMETERS, PB_DISCRETE)
+        lists[what] = names(what)
+        inside(st) do inst
+            for (i, n) in enumerate(lists[what])
+                u = something(text(inst, i32(inst, "pb_system_unit", h, Int32(what), Int32(i - 1))), "")
+                isempty(u) || (units[n] = u)
+            end
+        end
+    end
+    kind, events = inside(st) do inst
+        k = station_status(st, i32(inst, "pb_system_kind", h), "pb_system_kind")
+        e = station_status(st, i32(inst, "pb_system_count", h, Int32(PB_EVENTS)), "pb_system_count")
+        (k == PB_KIND_LINEAR ? :linear : :ode, Int(e))
+    end
+    props = p === nothing ? Dict{String, Any}() : Dict{String, Any}(string(k) => v for (k, v) in pairs(p))
+    s = StationSystem(st, h, type, props, lists[PB_STATES], lists[PB_INPUTS], lists[PB_OUTPUTS], lists[PB_PARAMETERS],
+                      lists[PB_DISCRETE], units, kind, events, Float64[], Float64[])
+    s.x0 = read_into(s, "pb_system_start", length(s.states))
+    s.p = read_into(s, "pb_system_parameters", length(s.parameters))
+    finalizer(s) do s
+        push!(s.station.dead, s.handle)  # freed at the station's next call, never from here (another may be inside)
+    end
+    s
+end
+
+# A call that writes n doubles: them, NaNs canonical
+function read_into(s::StationSystem, fn::String, n::Integer)
+    inside(s.station) do inst
+        at = room(inst, n)
+        station_status(s.station, i32(inst, fn, s.handle, at), fn)
+        out = doubles(inst, at, n)
+        free(inst, at)
+        out
+    end
+end
+
+function check_length(v, n, what)
+    length(v) == n || throw(DimensionMismatch("$what has $(length(v)) values; the system has $n"))
+end
+
+# f or g at (t, x, u): the module's answer, NaNs canonical
+function system_call(s::StationSystem, fn::String, t::Real, x::AbstractVector, u::AbstractVector, n::Integer)
+    check_length(x, length(s.states), "x")
+    check_length(u, length(s.inputs), "u")
+    inside(s.station) do inst
+        px = put(inst, Vector{Float64}(x))
+        pu = put(inst, Vector{Float64}(u))
+        out = room(inst, n)
+        r = i32(inst, fn, s.handle, Float64(t), px, pu, out)
+        result = r < 0 ? nothing : doubles(inst, out, n)
+        free(inst, px); free(inst, pu); free(inst, out)
+        station_status(s.station, r, fn)
+        result
+    end
+end
+
+"""`rhs(st, t, x, u)`: f, the states' derivatives at time `t`, state `x` and inputs `u` (computed by the module)."""
+rhs(s::StationSystem, t::Real, x::AbstractVector, u::AbstractVector = Float64[]) =
+    system_call(s, "pb_system_f", t, x, u, length(s.states))
+
+"""`output(st, t, x, u)`: g, the outputs at time `t`, state `x` and inputs `u` (computed by the module)."""
+output(s::StationSystem, t::Real, x::AbstractVector, u::AbstractVector = Float64[]) =
+    system_call(s, "pb_system_g", t, x, u, length(s.outputs))
+
+"""`matrices(st)`: a linear station's exact `(A, B, C, D)` (`st.kind == :linear`)."""
+function matrices(s::StationSystem)
+    s.kind === :linear || throw(ArgumentError("$(s.type) isn't a linear system: linearize it"))
+    n, m, q = length(s.states), length(s.inputs), length(s.outputs)
+    inside(s.station) do inst
+        a, b, c, d = room(inst, n * n), room(inst, n * m), room(inst, q * n), room(inst, q * m)
+        r = i32(inst, "pb_system_matrices", s.handle, a, b, c, d)
+        rows(at, r_, c_) = permutedims(reshape(doubles(inst, at, r_ * c_), c_, r_))  # row-major in the module
+        out = r < 0 ? nothing : (rows(a, n, n), rows(b, n, m), rows(c, q, n), rows(d, q, m))
+        foreach(p -> free(inst, p), (a, b, c, d))
+        station_status(s.station, r, "pb_system_matrices")
+        out
+    end
+end
