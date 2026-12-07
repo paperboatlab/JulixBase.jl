@@ -21,7 +21,8 @@ simulate(graph; duration=5) # graph.run request for a Paperboat station
 ## Stations
 
 `Station("x.pst")` runs a station package's own module (`station.wasm`, the station ABI) in Wasmtime 48.0.11, the
-runtime and settings Simplicial's station host uses, so a station computes the same bits in Julia as in Simplicial:
+runtime and settings Simplicial's station host uses, so a station computes the same bits in Julia as in Simplicial.
+[docs/stations.md](docs/stations.md) is the guide, with the check of QA's stations in a Julix session:
 
 ```julia
 st = Station("stations/MotorMSDLumped.pst")   # its model, as a dynamical system
