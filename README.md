@@ -32,10 +32,15 @@ r = simulate(st, "flows/pid-position.psf"; solver = :rk4, duration = 3)  # a flo
 r["scope-x.a"]                                 # a table (Tables.jl): t, value
 y = simulate(st; u = 1.0, duration = 3)        # the system alone: a table of t and its outputs
 set_variable!("flows/motor-control.psf", "K", [12.0 3.5])  # a gain for the flow's controller
+A, B, C, D = linearize(st; x = st.x0, u = [0.0])  # exact for a linear station, else central differences
+
+using JulixPlot; lines(y)                      # a figure of the run (a package extension)
+using OrdinaryDiffEq; solve(ODEProblem(st; u = 1.0, tspan = (0, 3)))  # SciML (an extension): not guaranteed
 ```
 
 A run with inputs given as engine blocks (a flow) or as numbers and tables gives the same bits as Simplicial. A Julia
-function `u(t)` as an input is not guaranteed (`r.guaranteed` is false): Julia computes those doubles.
+function `u(t)` as an input is not guaranteed (`r.guaranteed` is false), nor is a SciML integrator's solution of
+`ODEProblem(st; …)`: Julia computes those doubles.
 
 Wasmtime is upstream's own release, pinned by sha256 (`Artifacts.toml`; on Windows fetched at first use with the
 same pin). Compiled modules are cached in `<PAPERBOAT_HOME>/cache/modules`, shared with Paperboat's station host
