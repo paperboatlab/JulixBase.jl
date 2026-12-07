@@ -1,7 +1,7 @@
 name = "JulixBase"
 uuid = "72d29053-f956-442a-9faf-58a0ffe5c22e"
 authors = ["PaperboatLab"]
-version = "0.2.1"
+version = "0.3.0"
 
 [deps]
 JSON3 = "0f8b85d8-7281-11e9-16c2-39a750bddbf1"
