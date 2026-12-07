@@ -18,17 +18,22 @@ using Libdl: Libdl
 using Downloads: Downloads
 using p7zip_jll: p7zip_jll
 using ZipArchives: ZipArchives
+using Tables: Tables
+using OrderedCollections: OrderedDict
 
 export clear, clc, open_example
 export simulate, SimulationRequest, run_json
 export take_events, take_runs, reset_queues!
 export Station, StationSystem, StationError, WasmtimeError, rhs, output, matrices
+export StationResult, SystemRun, FlowRun, set_variable!
 
 include("session.jl")
 include("simulate.jl")
 include("wasmtime.jl")
 include("cache.jl")
 include("station.jl")
+include("run.jl")
+include("psf.jl")
 
 """`reset_queues!()`: drop every recorded event and run (a kernel `reset`)."""
 function reset_queues!()

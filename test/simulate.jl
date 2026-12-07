@@ -1,0 +1,85 @@
+# simulate: QA's stations give the module's own results bit for bit (the Done when of J1, JulixBase.jl#12), and the
+# station's system run with constant, table and callback inputs.
+
+if HAVE_STATIONS
+
+# paperboat_bench's digest (simplicial engine/bench/bench.cpp, Digest): FNV-1a 64 over every record's node, port,
+# time, index and value, a NaN canonical. identity.txt holds it for each fixture and solver, over 3 s.
+mutable struct Digest
+    h::UInt64
+end
+fnv!(d::Digest, bytes) = (for b in bytes; d.h = (d.h ⊻ b) * 0x00000100000001b3; end; d)
+fnv_text!(d, s) = (fnv!(d, reinterpret(UInt8, [UInt64(sizeof(s))])); fnv!(d, codeunits(s)))
+fnv_number!(d, v) = fnv!(d, reinterpret(UInt8, [isnan(v) ? 0x7ff8000000000000 : reinterpret(UInt64, v)]))
+function digest(r::JulixBase.FlowRun)
+    d = Digest(0xcbf29ce484222325)
+    for x in r.records
+        fnv_text!(d, x.node); fnv_text!(d, x.port); fnv_number!(d, x.t); fnv!(d, UInt8[x.index])
+        x.value isa Float64 ? fnv_number!(d, x.value) : x.value isa String ? fnv_text!(d, x.value) : foreach(v -> fnv_number!(d, v), x.value)
+    end
+    "$(string(d.h; base = 16, pad = 16)) $(length(r.records))"
+end
+
+@testset "QA's stations, bit for bit (engine/bench/identity.txt)" begin
+    want = Dict(join(split(l)[1:2], " ") => join(split(l)[3:4], " ")
+                for l in eachline(joinpath(STATIONS_DIR, "identity.txt")) if !startswith(l, "#"))
+    for (fixture, name) in (("pid-position", "MotorMSDLumped"), ("modelica-pid", "MotorMSDPID")), solver in ("rk4", "rk45", "cvode")
+        st = Station(station_path(name))
+        r = simulate(st, joinpath(STATIONS_DIR, "$fixture.psf"); solver, duration = 3)
+        @test r.guaranteed
+        got = digest(r)
+        got == want["$fixture $solver"] || @info "$fixture $solver: $got, identity.txt $(want["$fixture $solver"])"
+        @test got == want["$fixture $solver"]
+    end
+end
+
+@testset "a flow run's results" begin
+    st = Station(station_path("MotorMSDLumped"))
+    r = simulate(st, joinpath(STATIONS_DIR, "pid-position.psf"); solver = :rk4, duration = 0.5)
+    @test keys(r) == ["graph-u", "graph-x", "scope-x.a", "scope-x.b"]
+    @test r["graph-x"].value isa Vector{Float64}  # a monitor with one input: by its own name
+    @test_throws KeyError r["scope-x"]          # two inputs: name one
+    x = r["scope-x.a"]
+    @test Tables.istable(x)
+    cols = Tables.columntable(x)
+    @test cols.t[1] == 0.0 && length(cols.t) == length(cols.value) == 501
+    @test occursin("samples", sprint(show, r))
+    # the flow's text works as its path does, and props over the station's change the results
+    text = read(joinpath(STATIONS_DIR, "pid-position.psf"), String)
+    @test simulate(st, text; solver = :rk4, duration = 0.5)["scope-x.a"].value == x.value
+    # (the reference steps at 1 s)
+    light = simulate(st, text; solver = :rk4, duration = 2)
+    heavy = simulate(st, text; solver = :rk4, duration = 2, p = (m = 2 * st.p[findfirst(==("m"), st.parameters)],))
+    @test heavy["graph-x"].value[end] != light["graph-x"].value[end]
+    @test_throws ArgumentError simulate(st, text; solver = :magic)
+end
+
+@testset "a system run" begin
+    tank = Station(station_path("Tank"); p = (x0 = 0.2, tau = 1, d = 0.5))
+    r = simulate(tank; u = 0.7, duration = 1, dt = 0.01)
+    @test r.guaranteed
+    @test length(r.t) == 101 && r.t[1] == 0.0
+    @test Tables.istable(r)
+    @test collect(Tables.columnnames(Tables.columns(r))) == Symbol.(["t"; tank.outputs])
+    # y is g at each step, the level holding toward 0.7
+    @test r["y"] ≈ r.y[:, 2]
+    @test r.y[1, 1] == 0.2 && 0.2 < r.y[end, 1] < 0.7
+    # the same as a table of one row, as a vector, and as the flow of a Number into the tank (simplicial's module test)
+    @test simulate(tank; u = [0.7], duration = 1, dt = 0.01).y == r.y
+    @test simulate(tank; u = (t = [0.0, 5.0], u = [0.7, 0.7]), duration = 1, dt = 0.01).y == r.y
+    # a table read linearly: u ramps
+    ramp = simulate(tank; u = (t = [0.0, 1.0], u = [0.0, 1.0]), duration = 1, dt = 0.01)
+    @test ramp.y[:, 3] ≈ ramp.t
+    # a callback: Julia's u(t), not guaranteed, and the show says so
+    fed = simulate(tank; u = t -> 2t, duration = 1, dt = 0.01)
+    @test !fed.guaranteed
+    @test occursin("not guaranteed", sprint(show, fed))
+    @test all(fed.y[i, 3] == 2 * fed.t[i] for i in eachindex(fed.t))
+    @test_throws ErrorException simulate(tank; u = t -> error("no"), duration = 1, dt = 0.01)
+    @test_throws DimensionMismatch simulate(tank; u = [1.0, 2.0])
+    @test_throws ArgumentError simulate(tank; u = "a")
+    # p: props over the system's own
+    @test simulate(tank; u = 0.7, p = (x0 = 0.5,), duration = 1, dt = 0.01).y[1, 1] == 0.5
+end
+
+end

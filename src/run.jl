@@ -1,0 +1,323 @@
+# Runs in the station's module: the engine's own run (paperboat::solvers, SUNDIALS, its run loop), a major step at a
+# time (pb_run_step), its samples read as flat records. With inputs given as engine blocks (a flow) or tables, a run
+# gives the same bits as Simplicial's (the hub note's parity guarantee); a Julia callback computes its inputs in
+# Julia, so a run fed one is not guaranteed.
+
+const PB_TABLE_LINEAR, PB_TABLE_HOLD = 0, 1
+const PB_RECORD_NUMBER, PB_RECORD_VECTOR, PB_RECORD_TEXT = 0, 1, 2
+const PB_RECORD_INDEX = 0x100
+const PB_NONE = typemax(UInt32)
+const RUN_SOLVERS = ("rk4", "rk45", "rk2", "euler", "discrete", "cvode", "ida")
+
+"""What a station's run gave. `r.guaranteed` is false when a Julia callback fed its inputs."""
+abstract type StationResult end
+
+"""
+A run of a station's system (`simulate(st; u, …)`): a table (Tables.jl) whose columns are `t` and the system's
+outputs, one row a major step. `r.t`, `r[name]` (an output's values), `r.y` (a matrix, a row a step).
+"""
+struct SystemRun <: StationResult
+    system::StationSystem
+    t::Vector{Float64}
+    y::Matrix{Float64}
+    guaranteed::Bool
+    messages::Vector{String}
+end
+
+"""
+One sample of a flow run, as the engine sent it: its monitor (`node`) and input (`port`, "" when it has one), the
+run clock `t` (a whole index when `index`), and its value: a number, a vector or text.
+"""
+struct Record
+    node::String
+    port::String
+    t::Float64
+    index::Bool
+    value::Union{Float64, Vector{Float64}, String}
+end
+
+"""
+A run of a flow on a station (`simulate(st, "flow.psf"; …)`): its samples, each monitor input a series. `r["scope-x.in"]`
+(or `r["scope-x"]` for a monitor with one input) is a table (Tables.jl) with columns `t` and `value`; `keys(r)` lists
+them, `r.records` has every sample in the order the engine sent them.
+"""
+struct FlowRun <: StationResult
+    flow::String
+    records::Vector{Record}
+    series::Dict{String, Vector{Int}}  # "node.port" → its records, in order
+    guaranteed::Bool
+    messages::Vector{String}
+end
+
+"""A flow run's series: a table with columns `t` and `value`."""
+struct Series
+    name::String
+    t::Vector{Float64}
+    value::Vector  # Float64 for numbers; vectors or text otherwise
+end
+
+series_name(node, port) = isempty(port) ? node : "$node.$port"
+
+function Base.getindex(r::SystemRun, name::AbstractString)
+    j = findfirst(==(name), r.system.outputs)
+    j === nothing && throw(KeyError(name))
+    r.y[:, j]
+end
+Base.keys(r::SystemRun) = ["t"; r.system.outputs]
+Base.keys(r::FlowRun) = sort!(collect(keys(r.series)))
+function Base.getindex(r::FlowRun, name::AbstractString)
+    idx = get(r.series, name, nothing)
+    if idx === nothing  # a monitor's only input by the monitor's name
+        found = [k for k in keys(r.series) if startswith(k, name * ".")]
+        length(found) == 1 || throw(KeyError(name))
+        name = only(found)
+        idx = r.series[name]
+    end
+    vals = [r.records[i].value for i in idx]
+    Series(name, [r.records[i].t for i in idx], all(v -> v isa Float64, vals) ? Vector{Float64}(vals) : vals)
+end
+
+guarantee_note(r::StationResult) = r.guaranteed ? "" : ", not guaranteed (a Julia callback fed its inputs)"
+Base.show(io::IO, r::SystemRun) =
+    print(io, "SystemRun(", r.system.type, ": ", length(r.t), " steps to t = ", isempty(r.t) ? 0 : last(r.t), " s",
+          guarantee_note(r), ")")
+Base.show(io::IO, r::FlowRun) =
+    print(io, "FlowRun(", r.flow, ": ", length(r.records), " samples in ", length(r.series), " series", guarantee_note(r), ")")
+Base.show(io::IO, s::Series) = print(io, "Series(", s.name, ": ", length(s.t), " samples)")
+
+# Tables.jl: a system run is a table of t and its outputs; a series a table of t and value
+Tables.istable(::Type{SystemRun}) = true
+Tables.columnaccess(::Type{SystemRun}) = true
+Tables.columns(r::SystemRun) =
+    NamedTuple{Tuple(Symbol.(["t"; r.system.outputs]))}(Tuple([[r.t]; [r.y[:, j] for j in axes(r.y, 2)]]))
+Tables.istable(::Type{Series}) = true
+Tables.columnaccess(::Type{Series}) = true
+Tables.columns(s::Series) = (t = s.t, value = s.value)
+
+function run_settings(; duration = nothing, dt = nothing, solver = nothing, rtol = nothing, atol = nothing,
+                      max_step = nothing, base = Dict{String, Any}())
+    s = Dict{String, Any}(base)
+    duration === nothing || (duration >= 0 || throw(ArgumentError("duration must be ≥ 0")); s["duration"] = Float64(duration))
+    dt === nothing || (dt > 0 || throw(ArgumentError("dt must be > 0")); s["dt"] = Float64(dt))
+    if solver !== nothing
+        name = lowercase(string(solver))
+        name in RUN_SOLVERS || throw(ArgumentError("solver must be one of $(join(RUN_SOLVERS, ", "))"))
+        s["solver"] = name
+    end
+    o = Dict{String, Any}(get(s, "solver_options", Dict{String, Any}()))
+    rtol === nothing || (o["rtol"] = Float64(rtol))
+    atol === nothing || (o["atol"] = Float64(atol))
+    max_step === nothing || (o["max_step"] = Float64(max_step))
+    isempty(o) || (s["solver_options"] = o)
+    s
+end
+
+# An input as the run takes it: a table (times, values, interpolation) or a callback
+struct TableInput
+    times::Vector{Float64}
+    values::Vector{Float64}
+    interpolation::Int
+end
+
+"""
+How `u` becomes the inputs of a system run, one per input in `st.inputs` order:
+- a number or a vector of them (one per input): held constant;
+- a table `(t = times, u = values)`: `values` a vector (one input) or a matrix with a row per time and a column per
+  input, read linearly between rows (`interpolation = :hold` holds each row), the end rows held outside them;
+- a `Function` `u(t)` returning a number or a vector: called by the run at each time it needs the inputs. **Not
+  guaranteed:** Julia computes these doubles, not the module.
+"""
+function system_inputs(s::StationSystem, u)
+    m = length(s.inputs)
+    if u isa Function
+        return [:callback for _ in 1:m], u
+    elseif u === nothing
+        return [TableInput([0.0], [0.0], PB_TABLE_HOLD) for _ in 1:m], nothing
+    elseif u isa Real
+        return [TableInput([0.0], [Float64(u)], PB_TABLE_HOLD) for _ in 1:m], nothing
+    elseif u isa AbstractVector{<:Real}
+        check_length(u, m, "u")
+        return [TableInput([0.0], [Float64(v)], PB_TABLE_HOLD) for v in u], nothing
+    elseif u isa NamedTuple && haskey(u, :t) && haskey(u, :u)
+        times = Vector{Float64}(u.t)
+        vals = u.u isa AbstractVector ? reshape(Vector{Float64}(u.u), :, 1) : Matrix{Float64}(u.u)
+        size(vals, 1) == length(times) || throw(DimensionMismatch("u's table has $(length(times)) times and $(size(vals, 1)) rows"))
+        size(vals, 2) == m || throw(DimensionMismatch("u's table has $(size(vals, 2)) columns; the system has $m inputs"))
+        interp = get(u, :interpolation, :linear) === :hold ? PB_TABLE_HOLD : PB_TABLE_LINEAR
+        return [TableInput(times, vals[:, j], interp) for j in 1:m], nothing
+    end
+    throw(ArgumentError("u is a number, a vector (one per input), a table (t = …, u = …) or a function u(t)"))
+end
+
+with_props(s::StationSystem, p) = p === nothing ? s : Station(s.station.path; p = merge(s.props, Dict(string(k) => v for (k, v) in pairs(p))), type = s.type)
+
+"""
+    simulate(st::StationSystem; u, p, duration, dt, solver, rtol, atol, max_step) -> SystemRun
+
+The station's system run by the engine's own run in its module, from its initial state: `u` its inputs (a number, a
+vector, a table `(t = …, u = …)`, or a function `u(t)`; see `JulixBase.system_inputs`), `p` props over the system's
+own, and the run's settings (left out: the station's). The same bits as Simplicial for constant and table inputs; a
+function `u(t)` is a Julia callback, **not guaranteed** (`r.guaranteed` is false).
+"""
+function simulate(s0::StationSystem; u = nothing, p = nothing, duration = nothing, dt = nothing, solver = nothing,
+                  rtol = nothing, atol = nothing, max_step = nothing)
+    s = with_props(s0, p)
+    inputs, callback = system_inputs(s, u)
+    settings = JSON3.write(run_settings(; duration, dt, solver, rtol, atol, max_step))
+    n_out = length(s.outputs)
+    ts = Float64[]
+    ys = Float64[]
+    messages = String[]
+    inside(s.station) do inst
+        a = put(inst, settings)
+        run = i32(inst, "pb_run_system", s.handle, a, Int32(sizeof(settings)))
+        free(inst, a)
+        station_status(s.station, run, "pb_run_system")
+        y, t = room(inst, n_out), room(inst, 1)
+        try
+            for (j, input) in enumerate(inputs)
+                if input === :callback
+                    station_status(s.station, i32(inst, "pb_run_callback", run, Int32(j - 1)), "pb_run_callback")
+                else
+                    pt, pv = put(inst, input.times), put(inst, input.values)
+                    r = i32(inst, "pb_run_table", run, Int32(j - 1), pt, pv, Int32(length(input.times)), Int32(input.interpolation))
+                    free(inst, pt); free(inst, pv)
+                    station_status(s.station, r, "pb_run_table")
+                end
+            end
+            inst.input = callback === nothing ? nothing : (_, input, time) -> begin
+                v = callback(time)
+                v isa Real ? Float64(v) : Float64(v[input + 1])
+            end
+            while true
+                status = i32(inst, "pb_run_step", run, y, t)
+                status < 0 && (collect_messages!(messages, inst, run); station_status(s.station, status, "pb_run_step"))
+                push!(ts, only(doubles(inst, t, 1)))
+                append!(ys, doubles(inst, y, n_out))
+                i32(inst, "pb_run_records", run)  # a system run has no monitors; its buffer emptied
+                status == PB_DONE && break
+            end
+            collect_messages!(messages, inst, run)
+        finally
+            inst.input = nothing
+            free(inst, y); free(inst, t)
+            call(inst, "pb_run_free", run)
+        end
+    end
+    SystemRun(s, ts, permutedims(reshape(ys, n_out, length(ts))), callback === nothing, messages)
+end
+
+function collect_messages!(out, inst, run)
+    m = text(inst, i32(inst, "pb_run_messages", run))
+    m === nothing || append!(out, filter(!isempty, split(m, '\n')))
+    out
+end
+
+# A flow file read as Simplicial reads it: its graph, station and variables, and its run settings
+function flow_parts(s::StationSystem, psf_text::String)
+    st = s.station
+    if st.abi >= 2  # the module's own reading (pb_page_flow_start), the page's
+        parts = inside(st) do inst
+            page = i32(inst, "pb_page_new", Int32(0), Int32(0), Int32(0), Int32(0))
+            station_status(st, page, "pb_page_new")
+            a = put(inst, psf_text)
+            out = text(inst, i32(inst, "pb_page_flow_start", page, a, Int32(sizeof(psf_text))))
+            free(inst, a)
+            call(inst, "pb_page_free", page)
+            out
+        end
+        parts === nothing && throw(StationError("the flow file can't be read: " * something(inside(i -> text(i, i32(i, "pb_error")), st), "")))
+        j = JSON3.read(parts, Dict{String, Any})
+        haskey(j, "error") && throw(StationError("the flow file can't be read: $(j["error"])"))
+        return j["graph"], j["station"], j["variables"], something(j["run"], Dict{String, Any}())
+    end
+    psf = JSON3.read(psf_text, Dict{String, Any})
+    station = get(TOML.parse(st.descriptor), "station", Dict{String, Any}())
+    psf["flow"], Dict{String, Any}("objects" => get(station, "objects", [])), get(psf, "variables", nothing),
+        something(get(psf, "run", nothing), Dict{String, Any}())
+end
+
+"""
+    simulate(st::StationSystem, psf; p, duration, dt, solver, rtol, atol, max_step) -> FlowRun
+
+A flow file (`.psf`, its path or its text) run on the station by the engine in its module: the flow's own blocks
+(steps, controllers, the station's linked block) feed the station, so the run gives the same bits as Simplicial's.
+The flow's station object of `st`'s type takes `st`'s props, and `p` over them; the keywords override the flow's
+run settings.
+
+```julia
+st = Station("stations/MotorMSDLumped.pst")
+r = simulate(st, "flows/pid-position.psf"; solver = :rk4, duration = 3)
+r["scope-x"]          # a table: t, value
+```
+"""
+function simulate(s::StationSystem, psf::AbstractString; p = nothing, duration = nothing, dt = nothing, solver = nothing,
+                  rtol = nothing, atol = nothing, max_step = nothing)
+    text_ = isfile(psf) ? read(psf, String) : String(psf)
+    graph, station, variables, run = flow_parts(s, text_)
+    props = merge(s.props, p === nothing ? Dict{String, Any}() : Dict{String, Any}(string(k) => v for (k, v) in pairs(p)))
+    if !isempty(props) && station isa AbstractDict && haskey(station, "objects")
+        for o in station["objects"]
+            get(o, "type", "") == s.type || continue
+            o["props"] = merge(Dict{String, Any}(get(o, "props", Dict{String, Any}())), props)
+        end
+    end
+    settings = run_settings(; duration, dt, solver, rtol, atol, max_step, base = run)
+    args = map(x -> x === nothing ? "" : JSON3.write(x), (graph, station, variables, settings))
+    records = Record[]
+    series = Dict{String, Vector{Int}}()
+    messages = String[]
+    st = s.station
+    inside(st) do inst
+        ptrs = [isempty(a) ? Int32(0) : put(inst, a) for a in args]
+        run_ = i32(inst, "pb_run_flow", ptrs[1], Int32(sizeof(args[1])), ptrs[2], Int32(sizeof(args[2])),
+                   ptrs[3], Int32(sizeof(args[3])), ptrs[4], Int32(sizeof(args[4])))
+        foreach(p_ -> free(inst, p_), ptrs)
+        station_status(st, run_, "pb_run_flow")
+        t = room(inst, 1)
+        names = Dict{UInt32, String}()
+        name(i) = i == PB_NONE ? "" : get!(() -> something(text(inst, i32(inst, "pb_run_name", run_, reinterpret(Int32, i))), ""), names, i)
+        try
+            while true
+                status = i32(inst, "pb_run_step", run_, Int32(0), t)
+                status < 0 && (collect_messages!(messages, inst, run_); station_status(st, status, "pb_run_step"))
+                read_records!(records, series, inst, run_, name)
+                status == PB_DONE && break
+            end
+            collect_messages!(messages, inst, run_)
+        finally
+            free(inst, t)
+            call(inst, "pb_run_free", run_)
+        end
+    end
+    FlowRun(isfile(psf) ? String(psf) : "flow", records, series, true, messages)
+end
+
+# The records the last step sent: flat (node, port, kind, components, t, first, count), values and text in buffers
+function read_records!(records, series, inst, run, name)
+    n = i32(inst, "pb_run_records", run)
+    n <= 0 && return
+    at = i32(inst, "pb_run_record_data", run)
+    mem = memory(inst)
+    raw = Vector{UInt8}(undef, 32n)
+    copyto!(raw, 1, mem, at + 1, 32n)
+    word(i, off) = reinterpret(UInt32, raw[32(i - 1) + off + 1:32(i - 1) + off + 4])[1]
+    nvalues = 0
+    for i in 1:n
+        k = word(i, 8) & 0xff
+        k == PB_RECORD_TEXT || (nvalues = max(nvalues, Int(word(i, 24) + word(i, 28))))
+    end
+    values = nvalues == 0 ? Float64[] : doubles(inst, i32(inst, "pb_run_values", run), nvalues)
+    textbuf = i32(inst, "pb_run_text", run)
+    for i in 1:n
+        node, port, kind = name(word(i, 0)), name(word(i, 4)), word(i, 8)
+        t = reinterpret(Float64, raw[32(i - 1) + 17:32(i - 1) + 24])[1]
+        first, count = Int(word(i, 24)), Int(word(i, 28))
+        base = kind & 0xff
+        v = base == PB_RECORD_NUMBER ? values[first + 1] :
+            base == PB_RECORD_VECTOR ? values[first + 1:first + count] :
+            String(memory(inst)[textbuf + first + 1:textbuf + first + count])
+        push!(records, Record(node, port, isnan(t) ? NaN : t, (kind & PB_RECORD_INDEX) != 0, v))
+        push!(get!(series, series_name(node, port), Int[]), length(records))
+    end
+end
