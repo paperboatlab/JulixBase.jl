@@ -2,6 +2,7 @@ using Test
 using JSON3
 using JulixBase
 using Aqua
+using Tables
 
 @testset "JulixBase" begin
 
@@ -57,7 +58,9 @@ end
     take_runs()
 end
 
+include("psf.jl")
 include("stations.jl")
+include("simulate.jl")
 
 @testset "Aqua" begin
     Aqua.test_all(JulixBase; persistent_tasks = false)

@@ -27,7 +27,15 @@ runtime and settings Simplicial's station host uses, so a station computes the s
 st = Station("stations/MotorMSDLumped.pst")   # its model, as a dynamical system
 st.states, st.inputs, st.outputs, st.parameters
 rhs(st, 0.0, st.x0, [1.0])                     # f(t, x, u), computed by the module
+
+r = simulate(st, "flows/pid-position.psf"; solver = :rk4, duration = 3)  # a flow, run by the engine in the module
+r["scope-x.a"]                                 # a table (Tables.jl): t, value
+y = simulate(st; u = 1.0, duration = 3)        # the system alone: a table of t and its outputs
+set_variable!("flows/motor-control.psf", "K", [12.0 3.5])  # a gain for the flow's controller
 ```
+
+A run with inputs given as engine blocks (a flow) or as numbers and tables gives the same bits as Simplicial. A Julia
+function `u(t)` as an input is not guaranteed (`r.guaranteed` is false): Julia computes those doubles.
 
 Wasmtime is upstream's own release, pinned by sha256 (`Artifacts.toml`; on Windows fetched at first use with the
 same pin). Compiled modules are cached in `<PAPERBOAT_HOME>/cache/modules`, shared with Paperboat's station host
