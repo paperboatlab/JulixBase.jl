@@ -3,6 +3,8 @@ using JSON3
 using JulixBase
 using Aqua
 using Tables
+using SciMLBase
+using JulixPlot
 
 @testset "JulixBase" begin
 
@@ -61,6 +63,7 @@ end
 include("psf.jl")
 include("stations.jl")
 include("simulate.jl")
+include("linearize.jl")
 
 @testset "Aqua" begin
     Aqua.test_all(JulixBase; persistent_tasks = false)
