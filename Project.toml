@@ -20,7 +20,7 @@ JulixPlot = "a0581f93-fa5f-40d4-84b8-c56ea884187e"
 SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
 
 [sources]
-JulixPlot = {rev = "main", url = "https://github.com/paperboatlab/JulixPlot.jl"}
+JulixPlot = {rev = "d7426c1c3104eb1ee28faadf6499cebfb0f0fe87", url = "https://github.com/paperboatlab/JulixPlot.jl"}
 
 [extensions]
 JulixBaseJulixPlotExt = "JulixPlot"
