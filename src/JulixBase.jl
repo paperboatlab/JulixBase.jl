@@ -1,13 +1,13 @@
 """
-    SqueroBase
+    JulixBase
 
-The session layer of Squero Studio MX: `clear`/`clc` session events, and the bridge that hands
-work to Paperboat (`simulate` builds a run request for a station). It does not plot, solve or
-integrate; plotting is SqueroPlot's, simulation Paperboat's. Optimization: CasADiNative.jl.
+The session layer of Julix: `clear`/`clc` session events, and the bridge that hands work to
+Paperboat (`simulate` builds a run request for a station). It does not plot, solve or integrate;
+plotting is JulixPlot's, simulation Paperboat's. Optimization: CasADiNative.jl.
 
 The kernel collects what a statement recorded with `take_events` and `take_runs`.
 """
-module SqueroBase
+module JulixBase
 
 using JSON3
 

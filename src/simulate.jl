@@ -1,5 +1,5 @@
 # The simulation bridge: a `graph.run` request for a Paperboat station (`paperboat/0`). The graph's
-# blocks (state_space, transfer_fn, rhs, …) and their solvers are Paperboat's; SqueroBase only
+# blocks (state_space, transfer_fn, rhs, …) and their solvers are Paperboat's; JulixBase only
 # packages the request, with matrices as rows. The app sends it to the attached stations.
 
 # Plain data for JSON: names as strings, a matrix as its rows (the shape the C++ readers expect,

@@ -1,9 +1,9 @@
 using Test
 using JSON3
-using SqueroBase
+using JulixBase
 using Aqua
 
-@testset "SqueroBase" begin
+@testset "JulixBase" begin
 
 @testset "session events" begin
     reset_queues!()
@@ -31,7 +31,7 @@ end
 
 @testset "no plotting surface" begin
     for name in (:plot, :surf, :mesh, :meshgrid, :peaks, :state_space, :figure, :title, :xlabel, :hold, :subplot)
-        @test !isdefined(SqueroBase, name)
+        @test !isdefined(JulixBase, name)
     end
 end
 
@@ -58,7 +58,7 @@ end
 end
 
 @testset "Aqua" begin
-    Aqua.test_all(SqueroBase; persistent_tasks = false)
+    Aqua.test_all(JulixBase; persistent_tasks = false)
 end
 
 end
