@@ -28,6 +28,53 @@ ENV["PAPERBOAT_HOME"] = mktempdir()
     @test_throws JulixBase.WasmtimeError JulixBase.load_module(shared; cache = nothing)
 end
 
+# Modules made by hand, as paperboat's tests/module_host_test.cpp makes them, so both hosts are shown the same
+leb(n) = (out = UInt8[]; while true; b = UInt8(n & 0x7f); n >>= 7; n == 0 ? (push!(out, b); return out) : push!(out, b | 0x80); end)
+wvec(items) = vcat(leb(length(items)), items...)
+section(id, items) = (body = wvec(items); vcat(UInt8(id), leb(length(body)), body))
+wname(s) = vcat(leb(sizeof(s)), codeunits(s))
+code(ops...) = (body = vcat(0x00, ops..., 0x0b); vcat(leb(length(body)), body))  # no locals
+wasm(sections...) = vcat(UInt8[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00], sections...)
+f64(bits::UInt64) = vcat(0x44, reinterpret(UInt8, [bits]))
+
+@testset "the station engine, as Paperboat's station host" begin
+    # relaxed SIMD (f32x4.relaxed_madd) is refused: its results differ between CPUs
+    zero128 = vcat(0xfd, 0x0c, zeros(UInt8, 16))
+    relaxed = wasm(section(1, [UInt8[0x60, 0x00, 0x01, 0x7b]]), section(3, [0x00]),
+                   section(10, [code(zero128, zero128, zero128, UInt8[0xfd, 0x85, 0x02])]))
+    err = try JulixBase.load_module(relaxed; cache = nothing); nothing catch e; e end
+    @test err isa JulixBase.WasmtimeError && occursin("relaxed", err.msg)
+
+    # () -> (); (i32) -> i32: _initialize, grow (memory.grow) and nan (a payload NaN stored, one computed)
+    m = JulixBase.load_module(wasm(
+        section(1, [UInt8[0x60, 0x00, 0x00], UInt8[0x60, 0x01, 0x7f, 0x01, 0x7f]]),
+        section(3, [0x00, 0x01, 0x00]),
+        section(5, [UInt8[0x00, 0x01]]),  # a memory of 1 page, no maximum
+        section(7, [vcat(wname("memory"), 0x02, 0x00), vcat(wname("_initialize"), 0x00, 0x00),
+                    vcat(wname("grow"), 0x00, 0x01), vcat(wname("nan"), 0x00, 0x02)]),
+        section(10, [code(),
+                     code(UInt8[0x20, 0x00, 0x40, 0x00]),
+                     code(UInt8[0x41, 0x00], f64(0x7ff8000000000001), UInt8[0x39, 0x03, 0x00],
+                          UInt8[0x41, 0x08], f64(0x7ff4000000000001), f64(0x0000000000000000), UInt8[0xa0, 0x39, 0x03, 0x00])])))
+    # a station's store grows to 1 GiB (16384 pages) and no further; one without the limit goes past
+    inst = JulixBase.Instance(m)
+    @test JulixBase.i32(inst, "grow", Int32(16383)) == 1
+    @test JulixBase.i32(inst, "grow", Int32(1)) == -1
+    close(inst)
+    inst = JulixBase.Instance(m)
+    @test JulixBase.i32(inst, "grow", Int32(16384)) == -1
+    close(inst)
+    inst = JulixBase.Instance(m; limit = false)
+    @test JulixBase.i32(inst, "grow", Int32(16384)) == 1
+    close(inst)
+    # a NaN with a payload comes out of the module as the canonical NaN
+    inst = JulixBase.Instance(m)
+    JulixBase.call(inst, "nan")
+    @test reinterpret(UInt64, JulixBase.memory(inst)[1:8])[1] == 0x7ff8000000000001  # the module's own bits
+    @test reinterpret(UInt64, JulixBase.doubles(inst, 0, 2)) == [0x7ff8000000000000, 0x7ff8000000000000]
+    close(inst)
+end
+
 @testset "the precompile cache" begin
     root = mktempdir()
     wasm = JulixBase.read_pst(station_path("Tank")).wasm

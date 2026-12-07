@@ -292,11 +292,12 @@ function define(linker, name, params, results, cb, env)
     check(e, "define paperboat_host.$name")
 end
 
-function Instance(m::WasmModule)
+# `limit = false` leaves the store Wasmtime's own limits (the tests' unlimited store); a station's is always limited
+function Instance(m::WasmModule; limit::Bool = true)
     store = @wt wasmtime_store_new(Ptr{Cvoid}, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}), m.engine.ptr, C_NULL, C_NULL)
     context = @wt wasmtime_store_context(Ptr{Cvoid}, (Ptr{Cvoid},), store)
     # memory, table elements, instances, tables, memories (-1: Wasmtime's default)
-    @wt wasmtime_store_limiter(Cvoid, (Ptr{Cvoid}, Int64, Int64, Int64, Int64, Int64), store, STATION_MEMORY, -1, 1, -1, 1)
+    limit && @wt wasmtime_store_limiter(Cvoid, (Ptr{Cvoid}, Int64, Int64, Int64, Int64, Int64), store, STATION_MEMORY, -1, 1, -1, 1)
     wasi = @wt wasi_config_new(Ptr{Cvoid}, ())
     @wt wasi_config_inherit_stderr(Cvoid, (Ptr{Cvoid},), wasi)
     check(@wt(wasmtime_context_set_wasi(Ptr{Cvoid}, (Ptr{Cvoid}, Ptr{Cvoid}), context, wasi)), "wasi")
