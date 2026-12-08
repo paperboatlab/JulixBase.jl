@@ -257,9 +257,9 @@ simulate(s::StationSystem, psf::AbstractString; p = nothing, kw...) =
 """
     simulate(st::JulixBase.Station, psf; duration, dt, solver, rtol, atol, max_step) -> FlowRun
 
-A flow file run on a station's module with no system of the station's own: for a station whose descriptor lists no
-objects (built-in blocks only, which `Station(path)` can't make a system of), from `JulixBase.load_station(path)`.
-The flow's station objects keep the flow's props.
+A flow file run on a station's module with no system of the station's own, from `JulixBase.load_station(path)`: for a
+station whose descriptor lists no objects (built-in blocks only), or several types, which `Station(path)` can't make
+one system of. The flow's station objects keep the flow's props.
 """
 simulate(st::Station, psf::AbstractString; kw...) = run_flow(st, "", Dict{String, Any}(), psf; kw...)
 
