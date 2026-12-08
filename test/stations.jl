@@ -82,12 +82,6 @@ end
     @test JulixBase.load_module(wasm; cache = root).from === :compiled
     f = JulixBase.cache_file(root, k)
     @test f == joinpath(root, "48.0.11", JulixBase.cpu(), k.sha256 * ".cwasm")
-    if !isfile(f)  # TEMPORARY: why the store fails (Windows)
-        try
-            JulixBase.cache_store(root, k, JulixBase.serialize_module(JulixBase.compile_module(JulixBase.engine(), wasm)))
-        catch e
-            @error "cache_store" exception = (e, catch_backtrace())
-        end
     end
     @test isfile(f)
     if !Sys.iswindows()
