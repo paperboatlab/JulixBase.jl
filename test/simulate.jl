@@ -1,4 +1,5 @@
-# simulate: QA's stations give the module's own results bit for bit (the Done when of J1, JulixBase.jl#12), and the
+# simulate: the parity fixtures give the module's own results bit for bit (J1's Done when, JulixBase.jl#12, and J2's,
+# JulixBase.jl#13), and the
 # station's system run with constant, table and callback inputs.
 
 if HAVE_STATIONS
@@ -20,17 +21,28 @@ function digest(r::JulixBase.FlowRun)
     "$(string(d.h; base = 16, pad = 16)) $(length(r.records))"
 end
 
-@testset "QA's stations, bit for bit (engine/bench/identity.txt)" begin
+# The parity proof (J2, JulixBase.jl#13): every fixture of simplicial's six-platform proof (W5, simplicial#257), its
+# module run through simulate as Simplicial's station host runs it there, on each solver, bit for bit identity.txt's
+# digests, which paperboat-station gives on every platform. With JULIXBASE_DIGESTS, the digests are written there for
+# simplicial's parity_compare.py to set against every other platform's (JULIXBASE_PLATFORM names this one).
+@testset "the parity fixtures, bit for bit (simplicial's engine/bench/identity.txt)" begin
     want = Dict(join(split(l)[1:2], " ") => join(split(l)[3:4], " ")
                 for l in eachline(joinpath(STATIONS_DIR, "identity.txt")) if !startswith(l, "#"))
-    for (fixture, name) in (("pid-position", "MotorMSDLumped"), ("modelica-pid", "MotorMSDPID")), solver in ("rk4", "rk45", "cvode")
+    platform = get(ENV, "JULIXBASE_PLATFORM", lowercase("$(Sys.KERNEL)-$(Sys.ARCH)"))
+    lines = ["# $platform: parity fixtures in JulixBase (3 s of each): fixture solver fnv1a64 records"]
+    runs = [split(l) for l in eachline(joinpath(STATIONS_DIR, "fixtures.txt")) if !isempty(l)]
+    @test length(runs) >= 17  # every fixture and solver W5 runs (simplicial's parity_run.py --fixtures)
+    for (fixture, name, flow, solver) in runs
         st = Station(station_path(name))
-        r = simulate(st, joinpath(STATIONS_DIR, "$fixture.psf"); solver, duration = 3)
+        r = simulate(st, joinpath(STATIONS_DIR, flow); solver = String(solver), duration = 3)
         @test r.guaranteed
         got = digest(r)
+        push!(lines, "$fixture $solver $got")
         got == want["$fixture $solver"] || @info "$fixture $solver: $got, identity.txt $(want["$fixture $solver"])"
         @test got == want["$fixture $solver"]
     end
+    out = get(ENV, "JULIXBASE_DIGESTS", "")
+    isempty(out) || write(out, join(lines, "\n") * "\n")
 end
 
 @testset "a flow run's results" begin

@@ -94,8 +94,15 @@ The script is [`identity.jl`](identity.jl). It ends by drawing the first run wit
 
 ![MotorMSDLumped under pid-position, rk4: the position, its setpoint and the voltage](pid-position.png)
 
-JulixBase's CI runs the same check on Linux x86_64 and arm64 on every change (`test/simulate.jl`), with the stations
-built from a pinned simplicial commit (`test/make_stations.sh`).
+### The parity proof
+
+JulixBase's CI runs the same check on every change, on every fixture of Simplicial's six-platform proof (simplicial's
+`engine/bench`: QA's two stations, MotorMSD with its torn set, a linear station and a model of maths-library calls,
+flows of built-in blocks with Boost.Math's special functions and Eigen's matrices), each on its solvers, 17 runs. It
+runs on Linux and macOS, x86_64 and arm64, and Windows x86_64; Julia has no Windows arm64 build. The stations are built
+from a pinned simplicial commit (`test/make_stations.sh`), and each platform's digests must be `identity.txt`'s, the
+bits Simplicial's station host, `paperboat-station`, gives on every platform it runs on. A last job sets every
+platform's digests against every other's (simplicial's `scripts/parity_compare.py`) and fails on any difference.
 
 ## The state-space model
 
