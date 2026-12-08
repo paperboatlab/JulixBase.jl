@@ -19,6 +19,15 @@ StationSystem("motor-msd-lumped" of motor-msd-lumped: 3 states, 1 inputs, 2 outp
   parameters: R [Ohm], L [H], kt [N.m/A], J [kg.m2], r [m], m [kg], ks [N/m], b [N.s/m], L1_i_start [A]
 ```
 
+A station that runs an FMU (Articula 0.1's FMU path) has no module, so JulixBase refuses it as Simplicial does, with
+the command that exports it again on the equations path:
+
+```text
+StationError: It runs an FMU (fmu/MotorMSDViz.fmu), which JulixBase doesn't run: a station runs from its WebAssembly
+module, and an FMU is native code. Export it again on the equations path, with Articula 0.4.0 or newer: articula
+export --from-pst /home/me/stations/MotorMSDViz.pst
+```
+
 ## The station as a dynamical system
 
     dx/dt = f(t, x, u)     x: states,  u: inputs,  p: parameters (the station's props)

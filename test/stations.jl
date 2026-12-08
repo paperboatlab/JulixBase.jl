@@ -7,6 +7,44 @@ haskey(ENV, "CI") && !HAVE_STATIONS && error("no stations in $STATIONS_DIR: test
 station_path(name) = joinpath(STATIONS_DIR, name * ".pst")
 same_bits(a::Float64, b::Float64) = reinterpret(UInt64, a) == reinterpret(UInt64, b)
 
+# A station that runs an FMU (Articula 0.1's FMU path, gone in articula#186): refused as Simplicial refuses it, naming
+# the command that exports it again on the equations path. No module or Wasmtime needed.
+@testset "a package that runs an FMU" begin
+    Z = JulixBase.ZipArchives
+    function pack(path, files)
+        meta = Dict("format" => 0, "name" => "motor-msd-viz", "version" => "0.1.0",
+                    "files" => [Dict("path" => n, "size" => sizeof(d), "sha256" => bytes2hex(JulixBase.SHA.sha256(d))) for (n, d) in files])
+        Z.ZipWriter(path) do w
+            Z.zip_writefile(w, "PACKAGE.json", codeunits(JSON3.write(meta)))
+            for (n, d) in files
+                Z.zip_writefile(w, n, codeunits(d))
+            end
+        end
+        path
+    end
+    dir = mktempdir()
+    viz = pack(joinpath(dir, "MotorMSDViz.pst"), ["main.cpp" => "int main() {}\n", "fmu/MotorMSDViz.fmu" => "PK",
+                                                 "descriptor.toml" => "[station]\n"])
+    e = try JulixBase.read_pst(viz); nothing catch err; err end
+    @test e isa StationError
+    @test startswith(e.msg, "It runs an FMU (fmu/MotorMSDViz.fmu), which JulixBase doesn't run: a station runs from its " *
+                            "WebAssembly module, and an FMU is native code. Export it again on the equations path, with " *
+                            "Articula 0.4.0 or newer: articula export --from-pst ")
+    Sys.iswindows() || @test endswith(e.msg, "--from-pst $viz")  # a Windows path has a backslash, so it is quoted
+    @test_throws StationError Station(viz)
+    # its sources load the FMU, with no fmu/ folder; a path a shell must have quoted
+    odd = pack(joinpath(dir, "it's here.pst"), ["main.cpp" => "int main() {}\n",
+                                                "domain/viz.cpp" => "auto d = std::getenv(\"PAPERBOAT_FMU_DIR\");\n"])
+    e = try JulixBase.read_pst(odd); nothing catch err; err end
+    @test e isa StationError
+    @test occursin("It runs an FMU (the one its sources load from PAPERBOAT_FMU_DIR), which JulixBase doesn't run", e.msg)
+    @test endswith(e.msg, "articula export --from-pst '" * replace(odd, "'" => "'\\''") * "'")
+    # no FMU: the package's own error, as before
+    plain = pack(joinpath(dir, "Plain.pst"), ["main.cpp" => "int main() {}\n"])
+    e = try JulixBase.read_pst(plain); nothing catch err; err end
+    @test e isa StationError && occursin("carries no station module", e.msg)
+end
+
 if !HAVE_STATIONS
     @info "No stations in $STATIONS_DIR (test/make_stations.sh): the station tests are skipped"
 else
