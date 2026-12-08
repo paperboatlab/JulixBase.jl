@@ -115,7 +115,7 @@ function cache_store(root, k::CacheKey, payload::Vector{UInt8})
             write(io, payload)
             fd = Base.Filesystem.fd(io)
             # Windows: the file's OS handle (a WindowsRawSocket), flushed by FlushFileBuffers
-            ok = @static Sys.iswindows() ? ccall((:FlushFileBuffers, "kernel32"), stdcall, Cint, (Ptr{Cvoid},), fd.handle) != 0 :
+            ok = @static Sys.iswindows() ? ccall((:FlushFileBuffers, "kernel32"), stdcall, Cint, (Ptr{Cvoid},), fd) != 0 :
                                            ccall(:fsync, Cint, (Cint,), fd) == 0
             ok || error("can't sync $tmp")
         finally
