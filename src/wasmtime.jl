@@ -188,6 +188,9 @@ The module compiled for the station engine: loaded from the precompile cache sha
 (`<PAPERBOAT_HOME>/cache/modules/<wasmtime>/<cpu>/<sha256>.cwasm`, docs/runtime.md) when a trusted, matching
 `.cwasm` is there; else compiled and stored. `cache = nothing` compiles without it.
 """
+# Why the last store into the precompile cache failed, or nothing: a cache that can't be written isn't an error
+const CACHE_ERROR = Ref{Union{Nothing, String}}(nothing)
+
 function load_module(wasm::Vector{UInt8}; cache = module_cache_root())
     e = engine()
     k = cache_key(wasm)
@@ -209,7 +212,9 @@ function load_module(wasm::Vector{UInt8}; cache = module_cache_root())
     if bytes !== nothing
         try
             cache_store(cache, k, bytes)
-        catch  # a cache that can't be written: compiled each time instead
+            CACHE_ERROR[] = nothing
+        catch e  # a cache that can't be written: compiled each time instead, the reason kept
+            CACHE_ERROR[] = sprint(showerror, e, catch_backtrace())
         end
     end
     WasmModule(p, e, k.sha256, from)

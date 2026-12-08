@@ -176,7 +176,7 @@ function Station(path::AbstractString; p = nothing, type = nothing)
     st = load_station(path)
     props = json_props(p)
     candidates = type === nothing ? st.types : [String(type)]
-    isempty(candidates) && throw(StationError("$(st.path): its descriptor's station lists no objects; give type = …"))
+    isempty(candidates) && throw(StationError("$(st.path): its descriptor's station lists no objects; give type = …, or run a flow on it with simulate(JulixBase.load_station(path), flow)"))
     errors = String[]
     for t in candidates
         h = inside(st) do inst

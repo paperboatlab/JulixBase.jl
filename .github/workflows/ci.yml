@@ -4,14 +4,15 @@ on:
     branches: [main]
   pull_request:
 jobs:
-  # The stations the tests run, packed as Simplicial packs them: QA's MotorMSDLumped and MotorMSDPID (simplicial's
-  # engine/bench) and simplicial's test station (a linear tank), their modules (station.wasm, station ABI 2) built
-  # with simplicial's own pinned toolchain at SIMPLICIAL_COMMIT, with the bench's flows and digests
-  # (engine/bench/identity.txt). Until paperboat's build image carries ABI 2 (paperboat v0.4.0), then from it.
+  # The stations the tests run, packed as Simplicial packs them: the parity fixtures' stations (simplicial's
+  # engine/bench: QA's MotorMSDLumped and MotorMSDPID, MotorMSD, Parity, Blocks) and simplicial's test station (a
+  # linear tank), their modules (station.wasm, station ABI 2) built with simplicial's own pinned toolchain at
+  # SIMPLICIAL_COMMIT, with the bench's flows and digests (engine/bench/identity.txt) and the parity runs, as
+  # simplicial's six-platform proof (W5, simplicial#257) has them.
   stations:
     runs-on: ubuntu-24.04
     env:
-      SIMPLICIAL_COMMIT: b090aba9d0fed8e741f7914b4f178623e7fb175f
+      SIMPLICIAL_COMMIT: d8777d360b75ab6a55d7d59071d88be138a60c95  # W5, simplicial#398's merge
     steps:
       - uses: actions/checkout@v4
       - id: cache
@@ -23,12 +24,20 @@ jobs:
         run: sudo apt-get install -y -qq ninja-build >/dev/null && JOBS=4 test/make_stations.sh "$SIMPLICIAL_COMMIT" "$PWD/stations"
       - uses: actions/upload-artifact@v4
         with: { name: stations, path: stations }
+  # The parity proof (J2, JulixBase.jl#13): the tests on every platform Julia runs on, each writing the parity
+  # fixtures' digests, which must be identity.txt's, the bits paperboat-station gives on every platform (W5). Windows
+  # arm64 has no Julia build.
   julia:
     needs: stations
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        include:
+          - { os: ubuntu-24.04, platform: linux-x86_64 }
+          - { os: ubuntu-24.04-arm, platform: linux-arm64 }
+          - { os: macos-15-intel, platform: macos-x86_64 }
+          - { os: macos-15, platform: macos-arm64 }
+          - { os: windows-2025, platform: windows-x86_64 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -38,4 +47,21 @@ jobs:
         with: { version: "1.11" }
       - uses: julia-actions/cache@v2
       - run: julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
-        env: { JULIXBASE_STATIONS: "${{ github.workspace }}/test/stations" }
+        env:
+          JULIXBASE_STATIONS: "${{ github.workspace }}/test/stations"
+          JULIXBASE_PLATFORM: ${{ matrix.platform }}
+          JULIXBASE_DIGESTS: "${{ github.workspace }}/digests-${{ matrix.platform }}.txt"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "parity-${{ matrix.platform }}", path: "digests-${{ matrix.platform }}.txt", if-no-files-found: error }
+  # every platform against every other and identity.txt (simplicial's parity_compare.py, at SIMPLICIAL_COMMIT)
+  parity:
+    needs: julia
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: stations, path: stations }
+      - uses: actions/download-artifact@v4
+        with: { pattern: parity-*, path: digests, merge-multiple: true }
+      - run: python3 -I stations/parity_compare.py --expect 5 --identity stations/identity.txt digests/*.txt
