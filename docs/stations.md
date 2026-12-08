@@ -48,7 +48,8 @@ r.records          # every sample, in the order the engine sent them
 ```
 
 The flow file is read as Simplicial reads it. `p` goes over the props of the station's objects, and the keywords
-override the file's run settings.
+override the file's run settings. A station whose descriptor lists no objects (built-in blocks only) has no system for
+`Station(path)` to make; run a flow on its module instead: `simulate(JulixBase.load_station(path), flow; …)`.
 
 **The station's system alone**, its inputs given in Julia:
 

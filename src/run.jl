@@ -214,8 +214,7 @@ function collect_messages!(out, inst, run)
 end
 
 # A flow file read as Simplicial reads it: its graph, station and variables, and its run settings
-function flow_parts(s::StationSystem, psf_text::String)
-    st = s.station
+function flow_parts(st::Station, psf_text::String)
     if st.abi >= 2  # the module's own reading (pb_page_flow_start), the page's
         parts = inside(st) do inst
             page = i32(inst, "pb_page_new", Int32(0), Int32(0), Int32(0), Int32(0))
@@ -251,14 +250,26 @@ r = simulate(st, "flows/pid-position.psf"; solver = :rk4, duration = 3)
 r["scope-x"]          # a table: t, value
 ```
 """
-function simulate(s::StationSystem, psf::AbstractString; p = nothing, duration = nothing, dt = nothing, solver = nothing,
-                  rtol = nothing, atol = nothing, max_step = nothing)
+simulate(s::StationSystem, psf::AbstractString; p = nothing, kw...) =
+    run_flow(s.station, s.type, merge(s.props, p === nothing ? Dict{String, Any}() : Dict{String, Any}(string(k) => v for (k, v) in pairs(p))),
+             psf; kw...)
+
+"""
+    simulate(st::JulixBase.Station, psf; duration, dt, solver, rtol, atol, max_step) -> FlowRun
+
+A flow file run on a station's module with no system of the station's own: for a station whose descriptor lists no
+objects (built-in blocks only, which `Station(path)` can't make a system of), from `JulixBase.load_station(path)`.
+The flow's station objects keep the flow's props.
+"""
+simulate(st::Station, psf::AbstractString; kw...) = run_flow(st, "", Dict{String, Any}(), psf; kw...)
+
+function run_flow(st::Station, type::String, props::Dict{String, Any}, psf::AbstractString; duration = nothing, dt = nothing,
+                  solver = nothing, rtol = nothing, atol = nothing, max_step = nothing)
     text_ = isfile(psf) ? read(psf, String) : String(psf)
-    graph, station, variables, run = flow_parts(s, text_)
-    props = merge(s.props, p === nothing ? Dict{String, Any}() : Dict{String, Any}(string(k) => v for (k, v) in pairs(p)))
+    graph, station, variables, run = flow_parts(st, text_)
     if !isempty(props) && station isa AbstractDict && haskey(station, "objects")
         for o in station["objects"]
-            get(o, "type", "") == s.type || continue
+            get(o, "type", "") == type || continue
             o["props"] = merge(Dict{String, Any}(get(o, "props", Dict{String, Any}())), props)
         end
     end
@@ -267,7 +278,6 @@ function simulate(s::StationSystem, psf::AbstractString; p = nothing, duration =
     records = Record[]
     series = Dict{String, Vector{Int}}()
     messages = String[]
-    st = s.station
     inside(st) do inst
         ptrs = [isempty(a) ? Int32(0) : put(inst, a) for a in args]
         run_ = i32(inst, "pb_run_flow", ptrs[1], Int32(sizeof(args[1])), ptrs[2], Int32(sizeof(args[2])),

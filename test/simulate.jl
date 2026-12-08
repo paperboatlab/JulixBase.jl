@@ -33,7 +33,7 @@ end
     runs = [split(l) for l in eachline(joinpath(STATIONS_DIR, "fixtures.txt")) if !isempty(l)]
     @test length(runs) >= 17  # every fixture and solver W5 runs (simplicial's parity_run.py --fixtures)
     for (fixture, name, flow, solver) in runs
-        st = Station(station_path(name))
+        st = name == "Blocks" ? JulixBase.load_station(station_path(name)) : Station(station_path(name))  # built-in blocks only
         r = simulate(st, joinpath(STATIONS_DIR, flow); solver = String(solver), duration = 3)
         @test r.guaranteed
         got = digest(r)
