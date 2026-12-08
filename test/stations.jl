@@ -82,7 +82,6 @@ end
     @test JulixBase.load_module(wasm; cache = root).from === :compiled
     f = JulixBase.cache_file(root, k)
     @test f == joinpath(root, "48.0.11", JulixBase.cpu(), k.sha256 * ".cwasm")
-    end
     @test isfile(f)
     if !Sys.iswindows()
         @test filemode(f) & 0o777 == 0o600
