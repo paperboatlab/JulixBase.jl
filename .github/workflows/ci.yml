@@ -12,7 +12,7 @@ jobs:
   stations:
     runs-on: ubuntu-24.04
     env:
-      SIMPLICIAL_COMMIT: 4213e6b2f6b910d50cbda09c914151a842e989f4  # W5, simplicial#398, until it merges
+      SIMPLICIAL_COMMIT: d8777d360b75ab6a55d7d59071d88be138a60c95  # W5, simplicial#398's merge
     steps:
       - uses: actions/checkout@v4
       - id: cache
