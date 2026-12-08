@@ -57,6 +57,29 @@ function inside(f, st::Station)
     end
 end
 
+# The FMU a package's station runs (Articula 0.1's FMU path), named for a person, or "": one in its fmu/ folder, or the
+# one its sources load from PAPERBOAT_FMU_DIR. Simplicial's StationManager::fmu_of.
+function fmu_of(zip, names)
+    for n in names
+        startswith(n, "fmu/") && endswith(n, ".fmu") && count(==('/'), n) == 1 && return n
+    end
+    for n in names
+        (n == "main.cpp" || startswith(n, "domain/")) && !endswith(n, "/") || continue
+        occursin("PAPERBOAT_FMU_DIR", ZipArchives.zip_readentry(zip, n, String)) &&
+            return "the one its sources load from PAPERBOAT_FMU_DIR"
+    end
+    ""
+end
+
+# Why a package whose station runs an FMU doesn't load: Simplicial's refusal (StationManager::fmu_refusal), word for
+# word but for the app, naming the command that exports it again on the equations path (articula#186)
+function fmu_refusal(fmu::AbstractString, path::AbstractString)
+    from = String(path)
+    any(in(" \t'\"\$`\\;&|()<>*?[]#~"), from) && (from = "'" * replace(from, "'" => "'\\''") * "'")
+    "It runs an FMU ($fmu), which JulixBase doesn't run: a station runs from its WebAssembly module, and an FMU is " *
+    "native code. Export it again on the equations path, with Articula 0.4.0 or newer: articula export --from-pst $from"
+end
+
 # Reads a .pst: its PACKAGE.json, every file checked against its sha256, and the module's entry
 function read_pst(path::AbstractString)
     bytes = read(path)
@@ -71,6 +94,8 @@ function read_pst(path::AbstractString)
         bytes2hex(SHA.sha256(data)) == item[:sha256] || throw(StationError("$path: $rel doesn't match its sha256 in PACKAGE.json"))
         files[rel] = data
     end
+    fmu = fmu_of(zip, names)
+    isempty(fmu) || throw(StationError(fmu_refusal(fmu, path)))
     m = get(meta, :module, nothing)
     m === nothing && throw(StationError("$path carries no station module (station.wasm): pack it again with Simplicial 0.2 or later"))
     wasm = get(files, String(m[:path]), nothing)
