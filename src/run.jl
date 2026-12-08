@@ -263,9 +263,13 @@ one system of. The flow's station objects keep the flow's props.
 """
 simulate(st::Station, psf::AbstractString; kw...) = run_flow(st, "", Dict{String, Any}(), psf; kw...)
 
+# A flow's path rather than its text: a text (a newline, or too long for a name) is never stat'ed, which macOS refuses
+is_flow_path(psf::AbstractString) = !occursin('\n', psf) && ncodeunits(psf) < 1024 && isfile(psf)
+
 function run_flow(st::Station, type::String, props::Dict{String, Any}, psf::AbstractString; duration = nothing, dt = nothing,
                   solver = nothing, rtol = nothing, atol = nothing, max_step = nothing)
-    text_ = isfile(psf) ? read(psf, String) : String(psf)
+    path = is_flow_path(psf)
+    text_ = path ? read(psf, String) : String(psf)
     graph, station, variables, run = flow_parts(st, text_)
     if !isempty(props) && station isa AbstractDict && haskey(station, "objects")
         for o in station["objects"]
@@ -300,7 +304,7 @@ function run_flow(st::Station, type::String, props::Dict{String, Any}, psf::Abst
             call(inst, "pb_run_free", run_)
         end
     end
-    FlowRun(isfile(psf) ? String(psf) : "flow", records, series, true, messages)
+    FlowRun(path ? String(psf) : "flow", records, series, true, messages)
 end
 
 # The records the last step sent: flat (node, port, kind, components, t, first, count), values and text in buffers
