@@ -64,6 +64,7 @@ include("psf.jl")
 include("stations.jl")
 include("simulate.jl")
 include("linearize.jl")
+include("pbr.jl")
 
 @testset "Aqua" begin
     Aqua.test_all(JulixBase; persistent_tasks = false)
