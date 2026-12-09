@@ -14,7 +14,8 @@ abstract type StationResult end
 
 """
 A run of a station's system (`simulate(st; u, …)`): a table (Tables.jl) whose columns are `t` and the system's
-outputs, one row a major step. `r.t`, `r[name]` (an output's values), `r.y` (a matrix, a row a step).
+outputs, one row a major step. `r.t`, `r[name]` (an output's values), `r.y` (a matrix, a row a step); `r.settings`
+the run's settings as given, `r.started` and `r.finished` (UTC). `save_results(path, r)` writes it as a results file.
 """
 struct SystemRun <: StationResult
     system::StationSystem
@@ -22,6 +23,9 @@ struct SystemRun <: StationResult
     y::Matrix{Float64}
     guaranteed::Bool
     messages::Vector{String}
+    settings::Dict{String, Any}
+    started::DateTime
+    finished::DateTime
 end
 
 """
@@ -39,7 +43,10 @@ end
 """
 A run of a flow on a station (`simulate(st, "flow.psf"; …)`): its samples, each monitor input a series. `r["scope-x.in"]`
 (or `r["scope-x"]` for a monitor with one input) is a table (Tables.jl) with columns `t` and `value`; `keys(r)` lists
-them, `r.records` has every sample in the order the engine sent them.
+them, `r.records` has every sample in the order the engine sent them. `r.station`, `r.system` (the station's system
+the flow ran, with its props; `nothing` for a flow run on `load_station(path)`), `r.objects` (the flow's station
+objects, their props as the run took them), `r.flow_text`, `r.variables` (the flow's), `r.settings`, `r.started` and
+`r.finished` (UTC) say what ran; `save_results(path, r)` writes it as a results file.
 """
 struct FlowRun <: StationResult
     flow::String
@@ -47,6 +54,14 @@ struct FlowRun <: StationResult
     series::Dict{String, Vector{Int}}  # "node.port" → its records, in order
     guaranteed::Bool
     messages::Vector{String}
+    station::Station
+    system::Union{Nothing, StationSystem}
+    objects::Vector{Any}
+    flow_text::String
+    variables::Any
+    settings::Dict{String, Any}
+    started::DateTime
+    finished::DateTime
 end
 
 """A flow run's series: a table with columns `t` and `value`."""
@@ -163,7 +178,9 @@ function simulate(s0::StationSystem; u = nothing, p = nothing, duration = nothin
                   rtol = nothing, atol = nothing, max_step = nothing)
     s = with_props(s0, p)
     inputs, callback = system_inputs(s, u)
-    settings = JSON3.write(run_settings(; duration, dt, solver, rtol, atol, max_step))
+    given = run_settings(; duration, dt, solver, rtol, atol, max_step)
+    settings = JSON3.write(given)
+    started = Dates.now(Dates.UTC)
     n_out = length(s.outputs)
     ts = Float64[]
     ys = Float64[]
@@ -204,7 +221,8 @@ function simulate(s0::StationSystem; u = nothing, p = nothing, duration = nothin
             call(inst, "pb_run_free", run)
         end
     end
-    SystemRun(s, ts, permutedims(reshape(ys, n_out, length(ts))), callback === nothing, messages)
+    SystemRun(s, ts, permutedims(reshape(ys, n_out, length(ts))), callback === nothing, messages, given, started,
+              Dates.now(Dates.UTC))
 end
 
 function collect_messages!(out, inst, run)
@@ -250,9 +268,10 @@ r = simulate(st, "flows/pid-position.psf"; solver = :rk4, duration = 3)
 r["scope-x"]          # a table: t, value
 ```
 """
-simulate(s::StationSystem, psf::AbstractString; p = nothing, kw...) =
-    run_flow(s.station, s.type, merge(s.props, p === nothing ? Dict{String, Any}() : Dict{String, Any}(string(k) => v for (k, v) in pairs(p))),
-             psf; kw...)
+function simulate(s0::StationSystem, psf::AbstractString; p = nothing, kw...)
+    s = with_props(s0, p)
+    run_flow(s.station, s.type, s.props, psf; system = s, kw...)
+end
 
 """
     simulate(st::JulixBase.Station, psf; duration, dt, solver, rtol, atol, max_step) -> FlowRun
@@ -266,8 +285,8 @@ simulate(st::Station, psf::AbstractString; kw...) = run_flow(st, "", Dict{String
 # A flow's path rather than its text: a text (a newline, or too long for a name) is never stat'ed, which macOS refuses
 is_flow_path(psf::AbstractString) = !occursin('\n', psf) && ncodeunits(psf) < 1024 && isfile(psf)
 
-function run_flow(st::Station, type::String, props::Dict{String, Any}, psf::AbstractString; duration = nothing, dt = nothing,
-                  solver = nothing, rtol = nothing, atol = nothing, max_step = nothing)
+function run_flow(st::Station, type::String, props::Dict{String, Any}, psf::AbstractString; system = nothing,
+                  duration = nothing, dt = nothing, solver = nothing, rtol = nothing, atol = nothing, max_step = nothing)
     path = is_flow_path(psf)
     text_ = path ? read(psf, String) : String(psf)
     graph, station, variables, run = flow_parts(st, text_)
@@ -282,6 +301,7 @@ function run_flow(st::Station, type::String, props::Dict{String, Any}, psf::Abst
     records = Record[]
     series = Dict{String, Vector{Int}}()
     messages = String[]
+    started = Dates.now(Dates.UTC)
     inside(st) do inst
         ptrs = [isempty(a) ? Int32(0) : put(inst, a) for a in args]
         run_ = i32(inst, "pb_run_flow", ptrs[1], Int32(sizeof(args[1])), ptrs[2], Int32(sizeof(args[2])),
@@ -304,7 +324,9 @@ function run_flow(st::Station, type::String, props::Dict{String, Any}, psf::Abst
             call(inst, "pb_run_free", run_)
         end
     end
-    FlowRun(path ? String(psf) : "flow", records, series, true, messages)
+    objects = station isa AbstractDict ? Vector{Any}(get(station, "objects", Any[])) : Any[]
+    FlowRun(path ? String(psf) : "flow", records, series, true, messages, st, system, objects, text_, variables, settings,
+            started, Dates.now(Dates.UTC))
 end
 
 # The records the last step sent: flat (node, port, kind, components, t, first, count), values and text in buffers
