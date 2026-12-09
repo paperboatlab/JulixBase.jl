@@ -47,6 +47,18 @@ Wasmtime is upstream's own release, pinned by sha256 (`Artifacts.toml`; on Windo
 same pin). Compiled modules are cached in `<PAPERBOAT_HOME>/cache/modules`, shared with Paperboat's station host
 (paperboat's `docs/runtime.md`).
 
+## Results files
+
+`load_results` reads a results file, `.pbr`, the one every Paperboat app writes for a run
+(paperboat's [`docs/pbr/`](https://github.com/paperboatlab/paperboat/tree/main/docs/pbr)), held byte for byte to the
+spec's conformance fixtures. [docs/results.md](docs/results.md) is the guide:
+
+```julia
+r = load_results("runs/motor-step.pbr")        # a zip, or the folder form
+r["motor.w"]                                   # a series: t, value, unit
+r.parameters, r.origin, r.views                # what made the run
+```
+
 ## Check
 
 ```sh

@@ -1,0 +1,59 @@
+# Results files in Julia
+
+A results file, `.pbr`, is what a run leaves behind in every Paperboat app: a Simplicial run, an Articula simulation,
+a Julia or Python script. It is a zip of plain text (a `manifest.toml` that says what ran and from what, one CSV per
+time base, the events, the parameters, the log, copies of the sources), and the same files unzipped in a folder are
+the same file. Its spec is paperboat's [`docs/pbr/`](https://github.com/paperboatlab/paperboat/tree/main/docs/pbr):
+`container.md` (the container every Paperboat file of several parts uses) and `results.md` (its results kind).
+
+JulixBase reads it (writing follows), held byte for byte to the spec's conformance fixtures, as the kit's TypeScript,
+Simplicial's C++ and paperboat's Python are: every double is written in one spelling (`0.1`, `1e-7`, `-0`, `NaN`)
+and read back bit for bit, so the same run saved by two apps has the same bytes and the same hashes.
+
+## Reading
+
+```julia
+using JulixBase
+
+r = load_results("runs/motor-step.pbr")   # the zip, or the folder form
+```
+
+```text
+Results("runs/motor-step.pbr": 1 tables, 2 signals)
+```
+
+- `r["motor.w"]` is one signal: a series with `t`, `value` and `unit` (a table, Tables.jl, of `t` and `value`). A
+  vector or matrix signal's `value` is a matrix, a row per time and a column per element (row-major for a matrix). A
+  cell with no sample (a signal that starts late) is `missing`; `NaN` is a value. `i64` signals read as `Int64`,
+  `bool` as `Bool`, `text` as `String`.
+- `keys(r)` lists the signals; `r.signals` and `r.tables` are their manifest entries by id.
+- `r.parameters`, `r.events`, `r.log`: the rows of `parameters.csv`, `events.csv` and `log.csv`, each a NamedTuple by
+  column (`t` a `Float64`, every other cell text, `missing` where empty). A parameter's `value` is spelt as its `type`
+  says: `JulixBase.decode_cell(p.value, p.type)` reads it.
+- `r.origin`, `r.environment`, `r.sources`, `r.components`, `r.seeds`, `r.run`, `r.solver`, `r.views`, `r.title`,
+  `r.description`: what made the run, as the manifest says; `r.manifest` is all of it, in the file's order.
+- `r.hashes`: each part's hash against the manifest (`:ok`, `:wrong`, `:unchecked`). `r.unknown`: what a newer file
+  added that this reader doesn't know (kept, and listed). `r.stopped`: a run that stopped while it wrote (a crash
+  leaves the folder `.<name>.writing/`), read to its last whole row.
+- `Results` is itself a table (Tables.jl) of its first table's columns; `JulixBase.results_table(r, "ctrl")` gives
+  another, so `DataFrame(r)` works where DataFrames is loaded.
+
+`load_results` refuses (a `PbrRefused`, its `reason` one of `:not_container`, `:path`, `:link`, `:method`,
+`:version`) what the container's rules refuse, and a file of another kind, or results of a newer major, is a
+`PbrError`: `JulixBase.read_pbr(path)` opens any container (its manifest, its parts).
+
+## The container
+
+`JulixBase.read_pbr` (`read_part`, `csv_part`, `check_part`), `format_double` and `parse_double` are the container
+itself, for any kind. A kind JulixBase doesn't know opens as a container only.
+
+## What this library settles
+
+Where the spec leaves a choice to each library, JulixBase takes the simplest:
+
+- **The manifest is read by JulixBase's own TOML reader,** not the standard library's: Julia's `TOML` gives tables
+  without their keys' order (a rewrite writes the keys it doesn't know in the order they were read, container.md 2.7)
+  and refuses offset date-times, which are valid TOML. Dates and times are kept as their text, `PbrTime`
+  (`Dates.DateTime(t)` converts one).
+- **A file is read whole into memory** (a zip or a folder), not part by part: a run of a few hundred megabytes needs
+  that much memory to open.
