@@ -4,6 +4,16 @@ on:
     branches: [main]
   pull_request:
 jobs:
+  # The pbr conformance fixtures (test/pbr, paperboat's docs/pbr/conformance) must be byte for byte the fixtures at the
+  # paperboat commit in test/pbr/PIN; src/pbr.jl and src/results.jl are held to them by the tests.
+  pbr-fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -fsSL "https://raw.githubusercontent.com/paperboatlab/paperboat/$(cat test/pbr/PIN)/scripts/pbr-fixtures.py" \
+            | python3 - pin-check test/pbr
   # The stations the tests run, packed as Simplicial packs them: the parity fixtures' stations (simplicial's
   # engine/bench: QA's MotorMSDLumped and MotorMSDPID, MotorMSD, Parity, Blocks) and simplicial's test station (a
   # linear tank), their modules (station.wasm, station ABI 2) built with simplicial's own pinned toolchain at

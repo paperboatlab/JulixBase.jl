@@ -1,0 +1,8 @@
+{
+  "add": [
+    {
+      "name": "link.csv",
+      "symlink": "tables/main.csv"
+    }
+  ]
+}
