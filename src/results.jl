@@ -296,6 +296,9 @@ function format_typed(v, type)
     string(v)
 end
 
+# A source is plain text when it is valid UTF-8 with no NUL byte (container.md 4.1)
+is_plain_text(bytes) = isvalid(String, bytes) && !(0x00 in bytes)
+
 # Where a source is copied: sources/<its path>, a package's file under the package's path less its extension
 # (stations/motor-msd.pst/main.cpp to sources/stations/motor-msd/main.cpp, container.md 4.1)
 function source_copy(path::AbstractString)
@@ -482,7 +485,7 @@ function add_source!(w::ResultsWriter, path::AbstractString, data; copied = noth
     end
     entry["sha256"] = "sha256:" * bytes2hex(SHA.sha256(bytes))
     entry["bytes"] = length(bytes)
-    if isvalid(String, bytes) && w.copied + length(bytes) <= w.copy_limit
+    if is_plain_text(bytes) && w.copied + length(bytes) <= w.copy_limit
         entry["copied"] = something(copied, source_copy(path))
         w.copied += length(bytes)
         add_part!(w.w, entry["copied"], bytes; type = media_type(path), role = "source")
@@ -525,10 +528,23 @@ function write_parameters!(w::ResultsWriter, rows)
     write_rows!(w, "parameters.csv", "parameters", PARAMETERS_HEADER, out, (h, v) -> text_cell(v))
 end
 
-"""`write_log!(w, rows)`: log.csv, rows of `wall` (a `DateTime` in UTC, or its RFC 3339 text), `t`, `level`, `source`, `text`."""
-write_log!(w::ResultsWriter, rows) =
+const LOG_FIRST, LOG_LAST = 10_000, 1_000
+
+"""
+`write_log!(w, rows)`: log.csv, rows of `wall` (a `DateTime` in UTC, or its RFC 3339 text), `t`, `level`, `source`,
+`text`. At most the first 10 000 rows and the last 1 000, a row between them saying how many were left out
+(container.md 4.5).
+"""
+function write_log!(w::ResultsWriter, rows)
+    rows = collect(rows)
+    if length(rows) > LOG_FIRST + LOG_LAST
+        n = length(rows) - LOG_FIRST - LOG_LAST
+        gap = (wall = row_get(rows[LOG_FIRST + 1], "wall"), t = nothing, level = "info", source = "log", text = "$n lines left out")
+        rows = [rows[1:LOG_FIRST]; gap; rows[end-LOG_LAST+1:end]]
+    end
     write_rows!(w, "log.csv", "log", LOG_HEADER, rows, (h, v) ->
         v === nothing || v === missing ? nothing : h == "wall" ? format_time(v) : h == "t" ? format_typed(v, "f64") : string(v))
+end
 
 """`close(w::ResultsWriter; form = :zip)`: every table's `rows` in the manifest, then the container closed (`PbrWriter`)."""
 function Base.close(w::ResultsWriter; form::Symbol = :zip)

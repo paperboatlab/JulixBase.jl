@@ -296,6 +296,18 @@ end
         pos = load_results(joinpath(tmp, "vec.pbr"))["pos"]
         @test pos.value == [1.0 3.0; 2.0 4.0]
 
+        # the log: the first 10 000 lines and the last 1 000, a line between them; times in UTC to the millisecond
+        many = [(wall = "2026-12-09T15:42:08.2509+01:00", t = Float64(i), level = "info", source = "run", text = "line $i") for i in 1:11_005]
+        save_results(joinpath(tmp, "log.pbr"), (t = [0.0],); log = many,
+                     manifest = (created = PbrTime("2026-12-09T14:42:09.5Z"), results = (run = (started = DateTime(2026, 12, 9, 14, 42, 7),),)))
+        lr = load_results(joinpath(tmp, "log.pbr"))
+        @test length(lr.log) == 11_001 && lr.log[10_000].text == "line 10000" && lr.log[11_001].text == "line 11005"
+        @test isequal(lr.log[10_001], (wall = "2026-12-09T14:42:08.250Z", t = missing, level = "info", source = "log", text = "5 lines left out"))
+        @test lr.manifest["created"] == PbrTime("2026-12-09T14:42:09.500Z") && lr.run["started"] == PbrTime("2026-12-09T14:42:07Z")
+        # a source with a NUL byte is not plain text: listed, not copied
+        save_results(joinpath(tmp, "nul.pbr"), (t = [0.0],); sources = [(path = "a.txt", text = "a\0b")])
+        @test !haskey(only(load_results(joinpath(tmp, "nul.pbr")).sources), "copied")
+
         @test_throws PbrError save_results(joinpath(tmp, "no-t.pbr"), (x = [1.0],))
         @test !ispath(joinpath(tmp, ".no-t.pbr.writing"))
         @test_throws PbrError load_results(joinpath(FIXTURES, "read", "container", "unknown-kind", "file.pbr"))

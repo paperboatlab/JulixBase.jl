@@ -56,11 +56,13 @@ save_results("runs/step.pbr", (t = t, x = 1 .- exp.(-5t), u = ones(length(t)));
   integer `i64`, `Bool` `bool`, a string `text`; `missing` where a signal has no sample.
 - Several time bases: `save_results(path, Dict("main" => table, "ctrl" => table2))`, a table per rate.
 - `sources = [(path = "scripts/step.jl", text = read("scripts/step.jl", String))]`: copied in (plain text, up to 8 MiB
-  in all) and listed by its hash; `events`, `parameters`, `log`: their rows.
+  in all; a file with a NUL byte or not UTF-8 is listed by its hash only); `events`, `parameters`, `log`: their rows
+  (the log keeps its first 10 000 lines and its last 1 000, a line between them saying how many were left out).
 - `manifest`: anything else the manifest carries (results.md), as a NamedTuple or Dict; by default the file says it
   was written by a script in this Julia (`[origin]`, `app = "script"`, `engine_version = "julia 1.11.7"`) on this
   machine (`[environment]`).
 - `form = :folder` writes the folder form instead of the zip.
+- Dates and times are written in UTC, to the millisecond (`2026-12-09T14:42:08.250Z`), as every library writes them.
 
 A run written as it goes: `w = JulixBase.ResultsWriter(path, manifest)`, then `rows = JulixBase.open_table(w, "main",
 ["t", "x"])`, `push!(rows, [t, x])` per row, `close(w)`. Until it closes, the file is the folder `.<name>.writing/`
