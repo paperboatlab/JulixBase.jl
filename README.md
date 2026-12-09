@@ -54,6 +54,10 @@ test/make_stations.sh <simplicial commit> test/stations   # the stations the tes
 julia --project=. -e 'using Pkg; Pkg.test()'
 ```
 
+`test/pbr/` is a copy of the Paperboat container's conformance fixtures (paperboat's `docs/pbr/conformance`), with the
+paperboat commit it came from in `test/pbr/PIN`; CI fails when the copy differs from that commit's. To take newer
+fixtures, from a paperboat checkout: `scripts/pbr-fixtures.py pin <JulixBase.jl>/test/pbr <commit>`.
+
 ## CI
 
 [![ci](https://github.com/paperboatlab/JulixBase.jl/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/paperboatlab/JulixBase.jl/actions/workflows/ci.yml?query=branch%3Amain) runs the Julia package test suite.

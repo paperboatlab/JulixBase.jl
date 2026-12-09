@@ -1,0 +1,3 @@
+# The pbr fixtures are exact bytes (test/pbr/README.md): no line-end conversion
+test/pbr/** -text
+*.pbr binary
