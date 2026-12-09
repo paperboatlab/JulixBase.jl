@@ -5,6 +5,10 @@
 #     header, rows = csv_part(c, "tables/main.csv")
 #     check_part(c, "tables/main.csv")           # :ok, :wrong or :unchecked
 #
+#     w = PbrWriter("out.pbr", manifest)          # the folder `.out.pbr.writing/` while it writes
+#     add_part!(w, "tables/main.csv", "t,x\n0,1\n"; type = "text/csv", role = "table")
+#     close(w)                                    # the manifest complete, then the zip (or form = :folder)
+#
 # Held byte for byte to the conformance fixtures (test/pbr, paperboat's docs/pbr/conformance). The manifest is read by
 # this file's own TOML reader, which keeps every table's keys in the order they were read (a rewrite writes the keys
 # it doesn't know in that order, container.md 2.7) and takes offset date-times, which the TOML standard library
@@ -926,4 +930,356 @@ function check_part(c::PbrContainer, path::AbstractString)
     (!part.listed || c.stopped) && return :unchecked
     data = raw_bytes(c.zip, c.entries, path)
     part.sha256 == bytes2hex(SHA.sha256(data)) && part.bytes == length(data) ? :ok : :wrong
+end
+
+# ---- the canonical manifest (container.md 2.7) ----
+
+const TOML_ESCAPES = Dict('"' => "\\\"", '\\' => "\\\\", '\b' => "\\b", '\t' => "\\t", '\n' => "\\n", '\f' => "\\f",
+                          '\r' => "\\r")
+
+function toml_string(s::AbstractString)
+    io = IOBuffer()
+    print(io, '"')
+    for c in s
+        if haskey(TOML_ESCAPES, c)
+            print(io, TOML_ESCAPES[c])
+        elseif c < ' ' || c == '\x7f'
+            print(io, "\\u", uppercase(string(UInt32(c); base = 16, pad = 4)))
+        else
+            print(io, c)
+        end
+    end
+    print(io, '"')
+    String(take!(io))
+end
+
+toml_key(k::AbstractString) = !isempty(k) && all(c -> isascii(c) && is_bare(UInt8(c)), k) ? String(k) : toml_string(k)
+
+"""`toml_double(x)`: a double in a manifest: the canonical spelling, `.0` on a whole number, `nan`, `inf`, `-inf`."""
+function toml_double(x::Real)
+    s = format_double(x)
+    s == "NaN" && return "nan"
+    s == "Inf" && return "inf"
+    s == "-Inf" && return "-inf"
+    occursin('.', s) || occursin('e', s) ? s : s * ".0"
+end
+
+const TomlOrder = Dict{Tuple, Vector{String}}
+
+table_keys(t::AbstractDict) = String[string(k) for k in keys(t)]
+table_keys(t::NamedTuple) = String[string(k) for k in keys(t)]
+table_get(t::AbstractDict, k) = haskey(t, k) ? t[k] : t[Symbol(k)]
+table_get(t::NamedTuple, k) = t[Symbol(k)]
+is_table(v) = v isa AbstractDict || v isa NamedTuple
+
+function toml_value(v, path::Tuple, order::TomlOrder)
+    v isa Bool && return v ? "true" : "false"
+    if v isa Integer
+        typemin(Int64) <= v <= typemax(Int64) ||
+            throw(PbrError("$(join(path, '.')): $v is past TOML's integers: give it as a string of digits"))
+        return string(Int64(v))
+    end
+    v isa AbstractFloat && return toml_double(v)
+    v isa AbstractString && return toml_string(v)
+    v isa Symbol && return toml_string(string(v))
+    (v isa PbrTime || v isa DateTime) && return format_time(v)
+    v isa Date && return Dates.format(v, dateformat"yyyy-mm-dd")
+    if v isa AbstractVector || v isa Tuple
+        return "[" * join((toml_value(x, path, order) for x in v), ", ") * "]"
+    end
+    if is_table(v)
+        isempty(v) && return "{}"
+        return "{ " * join(("$(toml_key(k)) = $(toml_value(table_get(v, k), (path..., k), order))"
+                            for k in ordered_keys(v, path, order)), ", ") * " }"
+    end
+    throw(PbrError("$(join(path, '.')): a $(typeof(v)) has no TOML form"))
+end
+
+function ordered_keys(table, path::Tuple, order::TomlOrder, last = ())
+    known = get(order, path, String[])
+    ks = table_keys(table)
+    out = [k for k in known if k in ks]
+    append!(out, [k for k in ks if !(k in known) && !(k in last)])
+    append!(out, [k for k in last if k in ks && !(k in known)])
+    out
+end
+
+is_tables(v) = (v isa AbstractVector || v isa Tuple) && !isempty(v) && all(is_table, v)
+
+"""
+    dump_manifest(manifest; kind = nothing) -> String
+
+The canonical text of a manifest (container.md 2.7): keys in the spec's order (`kind`, a `PbrKind`, gives its
+section's; without it the kind's keys come in the order given), then the others in the order given; headers for the
+tables at the top level and directly in them, everything deeper inline; `[[part]]` in path order.
+"""
+function dump_manifest(manifest; kind::Union{Nothing, PbrKind} = nothing)
+    order = TomlOrder(PBR_CONTAINER_KEYS)
+    name = haskey(manifest, "kind") ? string(manifest["kind"]) : nothing
+    order[()] = name === nothing ? PBR_CONTAINER_KEYS[()] : [PBR_CONTAINER_KEYS[()]; name]
+    inline = Set{Tuple}()
+    if kind !== nothing
+        merge!(order, kind.keys)
+        inline = Set{Tuple}((kind.name, k) for k in kind.inline)
+    end
+    lines = String[]
+    header(title, array) = begin
+        isempty(lines) || push!(lines, "")
+        t = join((toml_key(x) for x in title), '.')
+        push!(lines, array ? "[[$t]]" : "[$t]")
+    end
+    own_header(v, path, depth, headed) = depth < 2 && !headed && !(path in inline) && (is_table(v) || is_tables(v))
+    function body(table, path, depth, headed)
+        subs = String[]
+        for k in ordered_keys(table, path, order, depth == 0 ? ("extensions",) : ())
+            v = table_get(table, k)
+            if own_header(v, (path..., k), depth, headed)
+                push!(subs, k)
+            else
+                push!(lines, "$(toml_key(k)) = $(toml_value(v, (path..., k), order))")
+            end
+        end
+        for k in subs
+            v = table_get(table, k)
+            if is_table(v)
+                if isempty(v) || any(kk -> !own_header(table_get(v, kk), (path..., k, kk), depth + 1, false), table_keys(v))
+                    header((path..., k), false)
+                end
+                body(v, (path..., k), depth + 1, false)
+            else
+                items = (path..., k) == ("part",) ? sort(collect(v); by = x -> codeunits(string(table_get(x, "path")))) : v
+                for item in items
+                    header((path..., k), true)
+                    body(item, (path..., k), depth + 1, true)
+                end
+            end
+        end
+    end
+    body(manifest, (), 0, false)
+    join(lines, '\n') * "\n"
+end
+
+# ---- writing ----
+
+"""
+    PbrWriter(target, manifest; kind = nothing)
+
+Writes a container: the folder form in `.<name>.writing/` beside the target while it writes (container.md 1.6), its
+manifest first with `state = "writing"`; at `close(w)` the manifest complete (each part's size and hash), then the zip
+made and renamed onto the target in one step (`close(w; form = :folder)`: the folder renamed to the target).
+
+`manifest` is every manifest key but `format`, `state` and `[[part]]` (`version` defaults to this library's); `kind`
+and `kind_version` are required. Parts: `add_part!` (a whole part), `append_part` (an `IO` written as it goes),
+`keep_part!` (a rewrite's part as it was).
+"""
+mutable struct PbrWriter
+    target::String
+    folder::String
+    manifest::TomlTable
+    kind::Union{Nothing, PbrKind}
+    parts::OrderedDict{String, TomlTable}        # path → its [[part]] entry, without bytes and sha256
+    listed_as_is::OrderedDict{String, TomlTable} # path → an entry kept as it was (a rewrite's parts it doesn't change)
+    open::OrderedDict{String, IO}
+end
+
+"""`as_table(x)`: a manifest table (an `OrderedDict`) from a Dict, a NamedTuple or pairs, its order kept, deeply."""
+as_table(x::AbstractDict) = TomlTable(string(k) => as_value(v) for (k, v) in x)
+as_table(x::NamedTuple) = TomlTable(string(k) => as_value(v) for (k, v) in pairs(x))
+as_value(v::Union{AbstractDict, NamedTuple}) = as_table(v)
+as_value(v::Union{AbstractVector, Tuple}) = Any[as_value(x) for x in v]
+as_value(v::Symbol) = string(v)
+as_value(v::AbstractString) = String(v)
+as_value(v) = v
+
+function PbrWriter(target::AbstractString, manifest; kind::Union{Nothing, PbrKind} = nothing)
+    m = as_table(manifest)
+    (haskey(m, "kind") && haskey(m, "kind_version")) || throw(PbrError("a manifest needs its kind and kind_version"))
+    delete!(m, "part")
+    target = abspath(target)
+    parent, name = splitdir(target)
+    folder = joinpath(parent, ".$name.writing")
+    ispath(folder) && throw(PbrError("$folder is there: a write that stopped. Open it (it reads as a container) or remove it"))
+    mkpath(folder)
+    w = PbrWriter(target, folder, m, kind === nothing ? get(PBR_KINDS, m["kind"], nothing) : kind,
+                  OrderedDict{String, TomlTable}(), OrderedDict{String, TomlTable}(), OrderedDict{String, IO}())
+    write_manifest(w)
+    w
+end
+
+function full_manifest(w::PbrWriter, state, parts)
+    m = TomlTable("format" => "paperboat", "kind" => w.manifest["kind"], "version" => get(w.manifest, "version", PBR_VERSION),
+                  "kind_version" => w.manifest["kind_version"], "state" => state)
+    for (k, v) in w.manifest
+        haskey(m, k) || (m[k] = v)
+    end
+    isempty(parts) || (m["part"] = parts)
+    m
+end
+
+"""`write_manifest(w)`: the manifest as it is now, `state = "writing"` (written again as parts are added)."""
+function write_manifest(w::PbrWriter, state = "writing", parts = nothing)
+    parts === nothing && (parts = Any[copy(e) for e in [collect(values(w.listed_as_is)); collect(values(w.parts))]])
+    text = dump_manifest(full_manifest(w, state, parts); kind = w.kind)
+    ncodeunits(text) > PBR_MANIFEST_LIMIT && throw(PbrError("the manifest is over 1 MiB"))
+    write(joinpath(w.folder, PBR_MANIFEST), text)
+    nothing
+end
+
+function part_file(w::PbrWriter, path::AbstractString)
+    problem = path == PBR_MANIFEST ? "the manifest is written by the writer" : path_problem(path)
+    problem === nothing || throw(PbrError("$path: $problem"))
+    for p in Iterators.flatten((keys(w.parts), keys(w.listed_as_is)))
+        p != path && lowercase(p) == lowercase(path) && throw(PbrError("$path and $p differ only by case"))
+    end
+    full = joinpath(w.folder, split(path, '/')...)
+    mkpath(dirname(full))
+    full
+end
+
+function part_entry!(w::PbrWriter, path, type, role, extra)
+    entry = TomlTable("path" => String(path), "type" => String(type))
+    role === nothing || (entry["role"] = String(role))
+    for (k, v) in pairs(extra)
+        entry[string(k)] = as_value(v)
+    end
+    delete!(w.listed_as_is, path)
+    w.parts[path] = entry
+end
+
+"""`add_part!(w, path, data; type, role = nothing, extra...)`: a whole part, `data` bytes or text; `extra`, keys the kind adds to its `[[part]]`."""
+function add_part!(w::PbrWriter, path::AbstractString, data; type::AbstractString, role = nothing, extra...)
+    write(part_file(w, path), data isa AbstractString ? codeunits(data) : data)
+    part_entry!(w, String(path), type, role, extra)
+    nothing
+end
+
+"""`append_part(w, path; type, role = nothing, extra...) -> IO`: a text part written as it goes (a run's table); closed at `close(w)`."""
+function append_part(w::PbrWriter, path::AbstractString; type::AbstractString, role = nothing, extra...)
+    get!(w.open, String(path)) do
+        io = open(part_file(w, path), "w")
+        part_entry!(w, String(path), type, role, extra)
+        io
+    end
+end
+
+"""`keep_part!(w, path, data, entry)`: a part kept as it was by a rewrite: its bytes, and its `[[part]]` entry as it was (`nothing`: not listed)."""
+function keep_part!(w::PbrWriter, path::AbstractString, data, entry)
+    write(part_file(w, path), data)
+    entry === nothing || (w.listed_as_is[String(path)] = entry)
+    nothing
+end
+
+function close_parts!(w::PbrWriter)
+    foreach(close, values(w.open))
+    empty!(w.open)
+end
+
+"""
+    close(w::PbrWriter; form = :zip)
+
+Finish: the manifest complete (each part's size and hash), then the zip renamed onto the target, or, with
+`form = :folder`, the folder renamed to the target.
+"""
+function Base.close(w::PbrWriter; form::Symbol = :zip)
+    form in (:zip, :folder) || throw(PbrError("form $form: :zip or :folder"))
+    close_parts!(w)
+    parts = Any[copy(e) for e in values(w.listed_as_is)]
+    for (path, entry) in w.parts
+        data = read(joinpath(w.folder, split(path, '/')...))
+        full = TomlTable("path" => path, "type" => entry["type"], "bytes" => length(data), "sha256" => bytes2hex(SHA.sha256(data)))
+        for (k, v) in entry
+            haskey(full, k) || (full[k] = v)
+        end
+        push!(parts, full)
+    end
+    write_manifest(w, "complete", parts)
+    parent, name = splitdir(w.target)
+    if form == :folder
+        if isdir(w.target)  # a folder written again in place: the old one goes once the new one is there
+            old = joinpath(parent, ".$name.old")
+            mv(w.target, old)
+            mv(w.folder, w.target)
+            rm(old; recursive = true)
+        else
+            mv(w.folder, w.target; force = true)
+        end
+    else
+        zipping = joinpath(parent, ".$name.zipping")
+        zip_folder(w.folder, zipping, Dict(p["path"] => get(p, "type", "") for p in parts))
+        mv(zipping, w.target; force = true)
+        rm(w.folder; recursive = true)
+    end
+    nothing
+end
+
+"""`abort!(w)`: stop without a file; the folder is removed."""
+function abort!(w::PbrWriter)
+    close_parts!(w)
+    rm(w.folder; recursive = true, force = true)
+    nothing
+end
+
+"""
+    zip_folder(folder, target, types = Dict())
+
+The zip of a folder form: the manifest first and stored, then every part in path order (the paths' UTF-8 bytes),
+deflated, stored when its media type (`types`, by path) is binary; every entry dated 1980-01-01 00:00 with the UTF-8
+flag (ZipArchives' defaults), Zip64 where a size needs it.
+"""
+function zip_folder(folder::AbstractString, target::AbstractString, types = Dict{String, String}())
+    names = String[]
+    walk(dir, rel) = for n in readdir(dir)
+        full = joinpath(dir, n)
+        r = isempty(rel) ? n : "$rel/$n"
+        isdir(full) ? walk(full, r) : push!(names, r)
+    end
+    walk(folder, "")
+    sort!(names; by = p -> (p != PBR_MANIFEST, codeunits(p)))
+    ZipArchives.ZipWriter(target) do z
+        for name in names
+            stored = name == PBR_MANIFEST || (haskey(types, name) && !is_text_type(types[name]))
+            ZipArchives.zip_newfile(z, name; compress = !stored)
+            open(joinpath(folder, split(name, '/')...)) do f
+                while !eof(f)
+                    write(z, read(f, 1 << 20))
+                end
+            end
+            ZipArchives.zip_commitfile(z)
+        end
+    end
+    nothing
+end
+
+"""
+    rewrite_pbr(source, target; edit = nothing, replace = Dict(), form = :zip)
+
+Write `source` again as `target` (the same path is fine), keeping every part, key and column as it was
+(container.md 5.1): `edit(manifest)` changes the manifest (an ordered table) in place; `replace` maps a part's path to
+its new bytes (its size and hash then made again). Only what changed differs.
+"""
+function rewrite_pbr(source::AbstractString, target::AbstractString; edit = nothing, replace = Dict{String, Any}(), form::Symbol = :zip)
+    c = read_pbr(source)
+    m = deepcopy(c.manifest)
+    listed = OrderedDict{String, TomlTable}()
+    for p in get(m, "part", Any[])
+        p isa AbstractDict && haskey(p, "path") && (listed[p["path"]] = p)
+    end
+    delete!(m, "part"); delete!(m, "format"); delete!(m, "state")
+    edit === nothing || edit(m)
+    w = PbrWriter(target, m; kind = c.kind_spec)
+    try
+        for path in keys(c.parts)
+            haskey(replace, path) && continue
+            keep_part!(w, path, read_part(c, path), get(listed, path, nothing))
+        end
+        for (path, data) in replace
+            old = get(listed, path, TomlTable())
+            extra = [Symbol(k) => v for (k, v) in old if !(k in ("path", "type", "role", "bytes", "sha256"))]
+            add_part!(w, path, data; type = get(old, "type", media_type(path)), role = get(old, "role", nothing), extra...)
+        end
+    catch
+        abort!(w)
+        rethrow()
+    end
+    close(w; form)
 end

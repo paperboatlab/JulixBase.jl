@@ -6,7 +6,7 @@ time base, the events, the parameters, the log, copies of the sources), and the 
 the same file. Its spec is paperboat's [`docs/pbr/`](https://github.com/paperboatlab/paperboat/tree/main/docs/pbr):
 `container.md` (the container every Paperboat file of several parts uses) and `results.md` (its results kind).
 
-JulixBase reads it (writing follows), held byte for byte to the spec's conformance fixtures, as the kit's TypeScript,
+JulixBase reads and writes it, held byte for byte to the spec's conformance fixtures, as the kit's TypeScript,
 Simplicial's C++ and paperboat's Python are: every double is written in one spelling (`0.1`, `1e-7`, `-0`, `NaN`)
 and read back bit for bit, so the same run saved by two apps has the same bytes and the same hashes.
 
@@ -42,10 +42,37 @@ Results("runs/motor-step.pbr": 1 tables, 2 signals)
 `:version`) what the container's rules refuse, and a file of another kind, or results of a newer major, is a
 `PbrError`: `JulixBase.read_pbr(path)` opens any container (its manifest, its parts).
 
+## Writing
+
+From any Tables.jl table with a time column `t` (a NamedTuple of vectors, a DataFrame, a `SystemRun`):
+
+```julia
+t = 0:0.001:1
+save_results("runs/step.pbr", (t = t, x = 1 .- exp.(-5t), u = ones(length(t)));
+             units = Dict("x" => "m", "u" => "V"), title = "Step", description = "First order, τ = 0.2 s")
+```
+
+- Every column after `t` is a signal, its type from its element type: `Float64` (and any other real) `f64`, an
+  integer `i64`, `Bool` `bool`, a string `text`; `missing` where a signal has no sample.
+- Several time bases: `save_results(path, Dict("main" => table, "ctrl" => table2))`, a table per rate.
+- `sources = [(path = "scripts/step.jl", text = read("scripts/step.jl", String))]`: copied in (plain text, up to 8 MiB
+  in all) and listed by its hash; `events`, `parameters`, `log`: their rows.
+- `manifest`: anything else the manifest carries (results.md), as a NamedTuple or Dict; by default the file says it
+  was written by a script in this Julia (`[origin]`, `app = "script"`, `engine_version = "julia 1.11.7"`) on this
+  machine (`[environment]`).
+- `form = :folder` writes the folder form instead of the zip.
+
+A run written as it goes: `w = JulixBase.ResultsWriter(path, manifest)`, then `rows = JulixBase.open_table(w, "main",
+["t", "x"])`, `push!(rows, [t, x])` per row, `close(w)`. Until it closes, the file is the folder `.<name>.writing/`
+beside it, itself a readable results file.
+
+`JulixBase.rewrite_results(path, path; title, add_view)` changes a title or the views and keeps everything else,
+what this library doesn't know included, as it was.
+
 ## The container
 
-`JulixBase.read_pbr` (`read_part`, `csv_part`, `check_part`), `format_double` and `parse_double` are the container
-itself, for any kind. A kind JulixBase doesn't know opens as a container only.
+`JulixBase.read_pbr`, `PbrWriter` (`add_part!`, `append_part`, `close`), `rewrite_pbr`, `format_double` and
+`parse_double` are the container itself, for any kind. A kind JulixBase doesn't know opens as a container only.
 
 ## What this library settles
 
@@ -55,5 +82,9 @@ Where the spec leaves a choice to each library, JulixBase takes the simplest:
   without their keys' order (a rewrite writes the keys it doesn't know in the order they were read, container.md 2.7)
   and refuses offset date-times, which are valid TOML. Dates and times are kept as their text, `PbrTime`
   (`Dates.DateTime(t)` converts one).
+- **A column's type comes from its Julia element type,** an integer column is `i64` (Python's writer, with untyped
+  lists, writes numbers as `f64`).
+- **`[environment]`** names the OS as Python's library does: `os` is `linux`, `darwin` or `windows`, `os_version` the
+  kernel's release (Windows' version), `arch` Julia's `Sys.ARCH`, `cores` the logical cores.
 - **A file is read whole into memory** (a zip or a folder), not part by part: a run of a few hundred megabytes needs
   that much memory to open.
