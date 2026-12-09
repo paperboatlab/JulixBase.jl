@@ -645,9 +645,10 @@ end
 function source_path(file::AbstractString, target::AbstractString)
     rel = try
         relpath(abspath(file), dirname(abspath(target)))
-    catch  # another drive
+    catch
         basename(file)
     end
+    isabspath(rel) && (rel = basename(file))  # on another drive (Windows): no relative path, its name
     replace(rel, '\\' => '/')
 end
 

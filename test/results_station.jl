@@ -27,7 +27,7 @@ same_values(a, b) = length(a) == length(b) && all(same_bits(Float64(x), Float64(
         @test module_["kind"] == "module" && module_["sha256"] == "sha256:" * tank.station.module_sha256
         @test any(c -> c["name"] == "wasmtime", r.components) && any(c -> c["name"] == "JSON3", r.components)
         @test JulixBase.primary_source(r)["path"] == "step.jl"
-        station = only(s for s in r.sources if s["path"] == "../" * basename(station_path("Tank")) || s["path"] == relpath(station_path("Tank"), dirname(path)))
+        station = only(s for s in r.sources if s["path"] == JulixBase.source_path(station_path("Tank"), path))
         @test station["sha256"] == "sha256:" * tank.station.module_sha256 && !haskey(station, "copied")
         copies = [s for s in r.sources if get(s, "role", "") == "station" && haskey(s, "copied")]
         @test !isempty(copies) && all(s -> startswith(s["copied"], "sources/") && !occursin("..", s["copied"]), copies)
@@ -49,6 +49,7 @@ end
     flow = joinpath(STATIONS_DIR, "pid-position.psf")
     run = simulate(st, flow; solver = :rk4, duration = 0.5)
     mktempdir() do dir
+        @test JulixBase.source_path(joinpath(dir, "a", "f.psf"), joinpath(dir, "r.pbr")) == "a/f.psf"
         path = joinpath(dir, "pid.pbr")
         save_results(path, run; form = :folder)
         r = load_results(path)
