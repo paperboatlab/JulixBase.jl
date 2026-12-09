@@ -135,13 +135,19 @@ function parse_bool(text)
     throw(PbrError("not a bool (0 or 1): $(repr(text))"))
 end
 
-"""`format_time(t)`: a date and time as RFC 3339 with `Z` (a `DateTime` is UTC); text and `PbrTime` as they are."""
-format_time(t::AbstractString) = String(t)
-format_time(t::PbrTime) = t.text
+const PBR_OFFSET_TIME = r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$"
+
+"""
+`format_time(t)`: a date and time as a writer spells it (container.md 2.7, 3.3): RFC 3339 in UTC with `Z`, whole
+seconds without a fraction, else milliseconds as three digits (a finer fraction is not kept). A `DateTime` is UTC; a
+local date or time (no offset) is written as it was read.
+"""
+format_time(t::PbrTime) = format_time(t.text)
+format_time(t::AbstractString) = occursin(PBR_OFFSET_TIME, t) ? format_time(DateTime(PbrTime(t))) : String(t)
 function format_time(t::DateTime)
     s = Dates.format(t, dateformat"yyyy-mm-ddTHH:MM:SS")
     ms = Dates.millisecond(t)
-    ms == 0 ? s * "Z" : s * rstrip("." * lpad(ms, 3, '0'), '0') * "Z"
+    ms == 0 ? s * "Z" : s * "." * lpad(ms, 3, '0') * "Z"
 end
 
 # ---- the CSV dialect (container.md 3.1, 3.4) ----
