@@ -638,3 +638,230 @@ function rewrite_results(source::AbstractString, target::AbstractString; title =
     end
     rewrite_pbr(source, target; edit, form)
 end
+
+# ---- a station's run (SystemRun, FlowRun) ----
+
+# A file's path as a [[source]] names it: relative to the folder the results file lives in, with /
+function source_path(file::AbstractString, target::AbstractString)
+    rel = try
+        relpath(abspath(file), dirname(abspath(target)))
+    catch  # another drive
+        basename(file)
+    end
+    replace(rel, '\\' => '/')
+end
+
+# Where a source outside the results file's folder is copied: its path without the ..s
+copy_path(path::AbstractString) = source_copy(join(filter(n -> n != ".." && n != ".", split(path, '/')), '/'))
+
+"""
+`session_components()`: the Julia packages of the active project's manifest, each a `[[component]]` (`kind =
+"package"`, its name, version and tree hash as `git-tree-sha1:…`), by name.
+"""
+function session_components()
+    project = Base.active_project()
+    project === nothing && return Any[]
+    dir = dirname(project)
+    v = "v$(VERSION.major).$(VERSION.minor)"
+    files = filter(isfile, [joinpath(dir, n) for n in ("JuliaManifest-$v.toml", "Manifest-$v.toml", "JuliaManifest.toml", "Manifest.toml")])
+    isempty(files) && return Any[]
+    m = TOML.parsefile(first(files))
+    deps = haskey(m, "manifest_format") ? get(m, "deps", Dict{String, Any}()) : m
+    out = Any[]
+    for name in sort(collect(keys(deps)))
+        entries = deps[name]
+        for e in (entries isa AbstractVector ? entries : [entries])
+            e isa AbstractDict || continue
+            c = TomlTable("kind" => "package", "name" => name)
+            haskey(e, "version") && (c["version"] = string(e["version"]))
+            haskey(e, "git-tree-sha1") && (c["sha256"] = "git-tree-sha1:" * string(e["git-tree-sha1"]))
+            push!(out, c)
+        end
+    end
+    out
+end
+
+# A value of a prop or a variable for parameters.csv: a number, a Bool, text; anything else as its JSON
+parameter_value(v::Union{Real, AbstractString}) = v
+parameter_value(v) = JSON3.write(v)
+
+function solver_section(settings::AbstractDict)
+    s = TomlTable()
+    haskey(settings, "solver") && (s["name"] = string(settings["solver"]))
+    for (k, v) in sort(collect(settings); by = first)
+        k == "solver" && continue
+        if k == "solver_options" && v isa AbstractDict
+            for (kk, vv) in sort(collect(v); by = first)
+                (vv isa Union{Real, AbstractString}) && (s[string(kk)] = vv)
+            end
+        elseif v isa Union{Real, AbstractString}
+            s[string(k)] = v
+        end
+    end
+    s
+end
+
+time_text(t::DateTime) = PbrTime(format_time(t))
+
+"""
+    save_results(path, r::StationResult; title, description, sources, manifest, copy_limit, form = :zip)
+
+A station's run (`SystemRun`, `FlowRun`) as a results file: its signals (a system run's outputs in one table; a flow
+run's monitor inputs, a table per time base), `guaranteed` (false when a Julia callback fed its inputs), the run's
+times and settings (`[results.run]`, `[results.solver]`), the station's props and initial states and the flow's
+variables (`parameters.csv`), its messages (`log.csv`); what made it: the flow file and the station's text files
+copied under `sources/` and the station's module by its hash (`[[source]]`), the module, Julia, Wasmtime and the
+session's packages (`[[component]]`); `[origin]` a script in this Julia and `[environment]` this machine. `sources`
+adds others (a script: `(path = "run.jl", text = …, role = "script")`), `manifest` keys over these.
+"""
+function save_results(path::AbstractString, r::StationResult; title = nothing, description = nothing, sources = (),
+                      manifest = nothing, copy_limit::Integer = COPY_LIMIT, form::Symbol = :zip)
+    st = r isa SystemRun ? r.system.station : r.station
+    tables, signals = station_tables(r)
+    stop = maximum((last(t.t) for t in tables if !isempty(t.t)); init = 0.0)
+    m = TomlTable("created" => time_text(floor(r.finished, Dates.Second)), "origin" => script_origin(),
+                  "environment" => machine_environment(), "component" => Any[], "results" => TomlTable())
+    title === nothing || (m["title"] = String(title))
+    description === nothing || (m["description"] = String(description))
+    push!(m["component"], TomlTable("kind" => "module", "name" => st.name, "version" => st.version, "sha256" => "sha256:" * st.module_sha256))
+    push!(m["component"], TomlTable("kind" => "runtime", "name" => "julia", "version" => string(VERSION)))
+    push!(m["component"], TomlTable("kind" => "runtime", "name" => "wasmtime", "version" => WASMTIME_VERSION))
+    append!(m["component"], session_components())
+    section = m["results"]
+    section["model"] = r isa SystemRun ? r.system.type : r.system !== nothing ? r.system.type : st.name
+    section["guaranteed"] = r.guaranteed
+    section["run"] = TomlTable("status" => "finished", "started" => time_text(r.started), "finished" => time_text(r.finished),
+                               "start" => 0.0, "stop" => stop)
+    solver = solver_section(r.settings)
+    isempty(solver) || (section["solver"] = solver)
+    section["table"] = Any[TomlTable("id" => t.id, "kind" => "variable") for t in tables]
+    section["signal"] = signals
+    if manifest !== nothing
+        for (k, v) in as_table(manifest)
+            m[k] = v
+        end
+    end
+    w = ResultsWriter(path, m; copy_limit)
+    try
+        if r isa FlowRun && r.flow != "flow"  # a flow given as its file (a text has no path)
+            add_source!(w, source_path(r.flow, path), r.flow_text; role = "flow",
+                        copied = copy_path(source_path(r.flow, path)))
+        end
+        for s in sources
+            p = row_get(s, "path")
+            add_source!(w, p, something(row_get(s, "data"), row_get(s, "text")); role = row_get(s, "role"),
+                        copied = something(row_get(s, "copied"), copy_path(p)))
+        end
+        station_sources!(w, st, path)
+        for t in tables
+            write_table!(w, t.id, t.columns)
+        end
+        write_parameters!(w, station_parameters(r))
+        isempty(r.messages) || write_log!(w, [(wall = floor(r.finished, Dates.Millisecond), t = nothing, level = "info",
+                                               source = "station", text = msg) for msg in r.messages])
+        close(w; form)
+    catch
+        abort!(w)
+        rethrow()
+    end
+    path
+end
+
+# The station: its .pst by its module's hash (a binary file, not copied) and its text files, copied
+function station_sources!(w::ResultsWriter, st::Station, target)
+    pst = read_pst(st.path)
+    bytes2hex(SHA.sha256(pst.bytes)) == st.sha256 || throw(PbrError("$(st.path) changed since the run: save the results before changing it"))
+    rel = source_path(st.path, target)
+    push!(get!(() -> Any[], w.manifest, "source"),
+          TomlTable("path" => rel, "role" => "station", "sha256" => "sha256:" * st.module_sha256, "bytes" => length(pst.wasm)))
+    module_path = String(get(pst.meta[:module], :path, "station.wasm"))
+    for name in sort(collect(keys(pst.files)); by = codeunits)
+        data = pst.files[name]
+        (name == module_path || name == "PACKAGE.json" || !isvalid(String, data)) && continue
+        add_source!(w, "$rel/$name", data; role = "station", copied = copy_path("$rel/$name"))
+    end
+end
+
+# A run's tables: a system run's outputs in one; a flow run's series, a table per time base (series with the same
+# times share one), each value a column (a vector one per element, its signal a shape)
+function station_tables(r::SystemRun)
+    s = r.system
+    cols = OrderedDict{String, Any}("t" => r.t)
+    signals = Any[]
+    for (j, name) in enumerate(s.outputs)
+        cols[name] = r.y[:, j]
+        sig = TomlTable("id" => name, "table" => "main")
+        haskey(s.units, name) && (sig["unit"] = s.units[name])
+        sig["path"] = name
+        push!(signals, sig)
+    end
+    [(id = "main", t = r.t, columns = cols)], signals
+end
+
+function station_tables(r::FlowRun)
+    groups = OrderedDict{Vector{Float64}, Vector{String}}()
+    for name in keys(r)
+        t = [r.records[i].t for i in r.series[name]]
+        push!(get!(() -> String[], groups, t), name)
+    end
+    tables = NamedTuple[]
+    signals = Any[]
+    for (k, (t, names)) in enumerate(groups)
+        id = k == 1 ? "main" : "main$k"
+        cols = OrderedDict{String, Any}("t" => t)
+        for name in names
+            vals = [r.records[i].value for i in r.series[name]]
+            sig = TomlTable("id" => name, "table" => id)
+            if all(v -> v isa Float64, vals)
+                cols[name] = Float64.(vals)
+            elseif all(v -> v isa Vector{Float64}, vals) && length(unique(length.(vals))) == 1
+                n = length(first(vals))
+                sig["shape"] = Any[n]
+                for e in 1:n
+                    cols["$name[$e]"] = [v[e] for v in vals]
+                end
+            else
+                sig["type"] = "text"
+                cols[name] = [v isa String ? v : JSON3.write(v) for v in vals]
+            end
+            sig["path"] = name
+            push!(signals, sig)
+        end
+        push!(tables, (id = id, t = t, columns = cols))
+    end
+    tables, signals
+end
+
+function system_parameters(s::StationSystem)
+    rows = NamedTuple[]
+    for (name, v) in zip(s.parameters, s.p)
+        push!(rows, (kind = "prop", name = name, value = v, unit = get(s.units, name, nothing), path = name))
+    end
+    for (name, v) in zip(s.states, s.x0)
+        push!(rows, (kind = "initial", name = name, value = v, unit = get(s.units, name, nothing), path = name))
+    end
+    rows
+end
+
+station_parameters(r::SystemRun) = system_parameters(r.system)
+
+# A flow run: its station's system's props and initial states (else its station objects' props, as the flow gives
+# them), then the flow's variables
+function station_parameters(r::FlowRun)
+    rows = r.system === nothing ? NamedTuple[] : system_parameters(r.system)
+    if r.system === nothing
+        for o in r.objects
+            o isa AbstractDict && get(o, "props", nothing) isa AbstractDict || continue
+            id = string(get(o, "id", get(o, "type", "")))
+            for (k, v) in sort(collect(o["props"]); by = x -> string(first(x)))
+                push!(rows, (kind = "prop", name = string(k), value = parameter_value(v), path = "$id.$k"))
+            end
+        end
+    end
+    if r.variables isa AbstractDict
+        for (k, v) in sort(collect(r.variables); by = x -> string(first(x)))
+            push!(rows, (kind = "variable", name = string(k), value = parameter_value(v), path = string(k)))
+        end
+    end
+    rows
+end

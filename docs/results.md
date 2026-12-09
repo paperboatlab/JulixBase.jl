@@ -71,6 +71,34 @@ beside it, itself a readable results file.
 `JulixBase.rewrite_results(path, path; title, add_view)` changes a title or the views and keeps everything else,
 what this library doesn't know included, as it was.
 
+## A station's run
+
+`save_results(path, r)` writes a station's run, a `SystemRun` or a `FlowRun` from `simulate`, with what made it:
+
+```julia
+st = Station("stations/MotorMSDLumped.pst")
+r = simulate(st, "flows/pid-position.psf"; solver = :rk4, duration = 3)
+save_results("runs/pid-position.pbr", r; title = "PID, rk4")
+```
+
+- **Signals:** a system run's outputs, one table; a flow run's monitor inputs (`scope-x.a`, `graph-x`), a table per
+  time base (the series sampled at the same times share one: `main`, then `main2`, …). A vector sample is a signal
+  with a `shape`, text a `text` signal.
+- **`guaranteed`:** false when a Julia callback `u(t)` fed the run; then two apps computing it may not give the same
+  bits.
+- **What ran:** `[results.run]` (finished, its start and end in UTC, `stop` its last time), `[results.solver]` (the
+  settings the run was given, the flow's and the keywords'), `parameters.csv` (the station's props and initial
+  states, a flow's variables), `log.csv` (the station's messages).
+- **What made it:** the flow file, copied under `sources/` (the primary source, which decides stale); the station's
+  `.pst` listed by its module's hash and size, its text files (`station.toml`, `descriptor.toml`, `main.cpp`, …)
+  copied under `sources/<its path less .pst>/`, the module never copied; `[[component]]` the station's module, Julia,
+  Wasmtime and every package of the session's manifest (`git-tree-sha1:…`); `sources = [(path = "run.jl", text = …,
+  role = "script")]` adds your script.
+
+A flow given as its text rather than its file has no path, so it isn't a source. The random seeds a flow's blocks
+drew are not reported by the module yet (Simplicial's engine reports them in stage 10 of the results format), so a
+flow run has no `[[seed]]`.
+
 ## The container
 
 `JulixBase.read_pbr`, `PbrWriter` (`add_part!`, `append_part`, `close`), `rewrite_pbr`, `format_double` and
@@ -86,6 +114,9 @@ Where the spec leaves a choice to each library, JulixBase takes the simplest:
   (`Dates.DateTime(t)` converts one).
 - **A column's type comes from its Julia element type,** an integer column is `i64` (Python's writer, with untyped
   lists, writes numbers as `f64`).
+- **A station's run** lists the `.pst` in `[[source]]` by its module's hash and size, as Simplicial's results do (the
+  module is what the bit-identity guarantee names), and the `.pst`'s text files as sources of their own at
+  `<the .pst's path>/<file>`; its `PACKAGE.json` (the package's index) is not copied.
 - **`[environment]`** names the OS as Python's library does: `os` is `linux`, `darwin` or `windows`, `os_version` the
   kernel's release (Windows' version), `arch` Julia's `Sys.ARCH`, `cores` the logical cores.
 - **A file is read whole into memory** (a zip or a folder), not part by part: a run of a few hundred megabytes needs

@@ -58,6 +58,7 @@ r = load_results("runs/motor-step.pbr")        # a zip, or the folder form
 r["motor.w"]                                   # a series: t, value, unit
 r.parameters, r.origin, r.views                # what made the run
 save_results("runs/step.pbr", (t = t, x = x); units = Dict("x" => "m"))  # any Tables.jl table with a t column
+save_results("runs/pid.pbr", simulate(st, "flows/pid-position.psf"))      # a station's run, with what made it
 ```
 
 ## Check
