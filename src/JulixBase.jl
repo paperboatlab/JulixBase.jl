@@ -27,7 +27,7 @@ export simulate, SimulationRequest, run_json
 export take_events, take_runs, reset_queues!
 export Station, StationSystem, StationError, WasmtimeError, rhs, output, matrices
 export StationResult, SystemRun, FlowRun, linearize, set_variable!
-export Results, load_results, PbrError, PbrRefused
+export Results, load_results, save_results, PbrError, PbrRefused
 
 include("session.jl")
 include("simulate.jl")

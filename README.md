@@ -49,7 +49,7 @@ same pin). Compiled modules are cached in `<PAPERBOAT_HOME>/cache/modules`, shar
 
 ## Results files
 
-`load_results` reads a results file, `.pbr`, the one every Paperboat app writes for a run
+`load_results` and `save_results` read and write a results file, `.pbr`, the one every Paperboat app writes for a run
 (paperboat's [`docs/pbr/`](https://github.com/paperboatlab/paperboat/tree/main/docs/pbr)), held byte for byte to the
 spec's conformance fixtures. [docs/results.md](docs/results.md) is the guide:
 
@@ -57,6 +57,7 @@ spec's conformance fixtures. [docs/results.md](docs/results.md) is the guide:
 r = load_results("runs/motor-step.pbr")        # a zip, or the folder form
 r["motor.w"]                                   # a series: t, value, unit
 r.parameters, r.origin, r.views                # what made the run
+save_results("runs/step.pbr", (t = t, x = x); units = Dict("x" => "m"))  # any Tables.jl table with a t column
 ```
 
 ## Check

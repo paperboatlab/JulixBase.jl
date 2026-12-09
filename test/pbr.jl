@@ -157,6 +157,152 @@ end
     @test !JulixBase.is_text_part(c.parts["light.webp"]) && length(read_part(c, "light.webp")) == c.parts["light.webp"].bytes
 end
 
+using JulixBase: PbrWriter, add_part!, ResultsWriter, add_source!, write_table!, write_events!, write_parameters!,
+    write_log!, rewrite_results, element_ids
+using Base64: base64decode
+
+# The fixtures' JSON form to the values a caller gives
+from_json(v::AbstractDict) =
+    keys(v) == Set(["f64"]) || collect(keys(v)) == ["f64"] ? double(v["f64"]) :
+    collect(keys(v)) == ["datetime"] ? PbrTime(v["datetime"]) :
+    OrderedDict{String, Any}(k => from_json(x) for (k, x) in v)
+from_json(v::AbstractVector) = Any[from_json(x) for x in v]
+from_json(v) = v
+
+function files_of(folder)
+    found = Dict{String, Vector{UInt8}}()
+    for (base, _, names) in walkdir(folder), n in names
+        found[replace(relpath(joinpath(base, n), folder), '\\' => '/')] = read(joinpath(base, n))
+    end
+    found
+end
+
+cell_value(v, type) = v === nothing ? missing : type == "f64" ? double(v) : type == "i64" ? parse(Int64, v) : v
+
+function write_case(case, out, form)
+    given = read_json(joinpath(case, "input.json"))
+    if isdir(joinpath(case, "source"))  # a rewrite
+        source = joinpath(case, form == :folder ? "source" : "source.pbr")
+        rewrite_results(source, out; title = get(given, "title", nothing), add_view = from_json(given["add_view"]), form)
+        return
+    end
+    manifest = from_json(given["manifest"])
+    if haskey(given, "parts")  # a container writer
+        w = PbrWriter(out, manifest)
+        for p in given["parts"]
+            data = haskey(p, "base64") ? base64decode(p["base64"]) : p["text"]
+            add_part!(w, p["path"], data; type = p["type"], role = get(p, "role", nothing),
+                      (Symbol(k) => from_json(v) for (k, v) in get(p, "extra", Dict()))...)
+        end
+        close(w; form)
+        return
+    end
+    w = ResultsWriter(out, manifest)
+    for s in get(given, "sources", [])
+        add_source!(w, s["path"], s["text"]; copied = get(s, "copied", nothing))
+    end
+    types = Dict{String, String}()
+    for s in manifest["results"]["signal"], e in element_ids(s)
+        types[e] = get(s, "type", "f64")
+    end
+    for (table_id, columns) in get(given, "tables", Dict())
+        write_table!(w, table_id, OrderedDict(c => [cell_value(v, c == "t" ? "f64" : types[c]) for v in vs] for (c, vs) in columns))
+    end
+    haskey(given, "events") && write_events!(w, [merge(e, Dict("t" => double(e["t"]))) for e in given["events"]])
+    haskey(given, "parameters") && write_parameters!(w, given["parameters"])
+    haskey(given, "log") && write_log!(w, [merge(e, Dict("t" => e["t"] === nothing ? nothing : double(e["t"]))) for e in given["log"]])
+    close(w; form)
+end
+
+@testset "pbr: write $name" for (name, case) in fixture_cases("write")
+    want = files_of(joinpath(case, "folder"))
+    mktempdir() do tmp
+        for form in (:folder, :zip)
+            out = joinpath(tmp, "$(replace(name, '/' => '-'))-$form.pbr")
+            write_case(case, out, form)
+            if form == :folder
+                got = files_of(out)
+                @test sort(collect(keys(got))) == sort(collect(keys(want)))
+                for (p, bytes) in want
+                    haskey(got, p) || continue
+                    got[p] == bytes || @error "$name: $p differs" got = String(copy(got[p])) want = String(copy(bytes))
+                    @test got[p] == bytes
+                end
+            else
+                c = read_pbr(out)
+                @test sort(collect(keys(c.parts))) == sort([p for p in keys(want) if p != "manifest.toml"])
+                @test read_part(c, "manifest.toml") == want["manifest.toml"]
+                for p in keys(c.parts)
+                    @test read_part(c, p) == want[p]
+                    @test check_part(c, p) == :ok
+                end
+                z = c.zip
+                first_entry = argmin(i -> z.entries[i].offset, 1:length(z.entries))
+                @test JulixBase.ZipArchives.zip_name(z, first_entry) == "manifest.toml"
+                @test JulixBase.ZipArchives.zip_compression_method(z, first_entry) == 0
+                for e in z.entries  # dated 1980-01-01 00:00, the UTF-8 flag
+                    @test (e.dos_date, e.dos_time, e.bit_flags & 0x0800) == (0x0021, 0x0000, 0x0800)
+                end
+                if Sys.which("unzip") !== nothing
+                    @test success(`unzip -tq $out`)
+                end
+            end
+            @test isempty(filter(f -> startswith(f, '.'), readdir(tmp)))  # nothing left beside
+        end
+    end
+end
+
+@testset "pbr: save_results of a table, read back" begin
+    mktempdir() do tmp
+        t = [0.0, 0.1, 0.2, 1e-7]
+        table = (t = t, x = [1.0, -0.0, NaN, 1e21], n = [1, 2, typemax(Int64), -3], on = [true, false, true, true],
+                 label = ["a,b", "", "say \"hi\"", " lead"], late = [missing, missing, 2.5, 3.0])
+        path = joinpath(tmp, "run.pbr")
+        @test save_results(path, table; units = Dict("x" => "m"), title = "A run", description = "two\nlines") == path
+        r = load_results(path)
+        @test r.title == "A run" && r.description == "two\nlines"
+        @test r.origin["app"] == "script" && startswith(r.origin["engine_version"], "julia ")
+        @test haskey(r.manifest, "environment") && r.manifest["environment"]["cores"] > 0
+        @test keys(r) == ["x", "n", "on", "label", "late"]
+        x = r["x"]
+        @test x.unit == "m" && bits.(x.t) == bits.(t) && isequal(x.value, table.x) && signbit(x.value[2])
+        @test r["n"].value == table.n && r.signals["n"]["type"] == "i64"
+        @test r["on"].value == table.on && r.signals["on"]["type"] == "bool"
+        @test r["label"].value == table.label && r.signals["label"]["type"] == "text"
+        @test isequal(r["late"].value, table.late)
+        @test all(==(:ok), values(r.hashes))
+        @test Tables.columntable(r["x"]).value === x.value
+        @test Tables.columnnames(Tables.columns(r)) == (:t, :x, :n, :on, :label, :late)
+        @test occursin("1e-7", String(read_part(read_pbr(path), "tables/main.csv")))
+        @test occursin("Series(x: 4 samples, m)", sprint(show, x))
+
+        # several tables, the folder form, t moved first; then a title changed in place, the rest kept
+        folder = joinpath(tmp, "two.pbr")
+        save_results(folder, Dict("main" => (y = [2.0, 3.0], t = [0.0, 1.0]), "ctrl" => (t = [0.0], u = [1.0])); form = :folder)
+        @test isdir(folder) && isfile(joinpath(folder, "tables", "ctrl.csv"))
+        @test String(read(joinpath(folder, "tables", "main.csv"))) == "t,y\n0,2\n1,3\n"
+        before = files_of(folder)
+        rewrite_results(folder, folder; title = "Renamed", add_view = (name = "y", signals = ["y"], x = [0, 1]), form = :folder)
+        after = files_of(folder)
+        @test all(after[p] == before[p] for p in keys(before) if p != "manifest.toml")
+        r2 = load_results(folder)
+        @test r2.title == "Renamed" && r2.views[1]["x"] == [0.0, 1.0] && r2.views[1]["x"][1] isa Float64
+        @test r2["u"].t == [0.0] && r2["y"].value == [2.0, 3.0]
+
+        # a vector signal: a column per element, its value a matrix
+        w = ResultsWriter(joinpath(tmp, "vec.pbr"), (results = (signal = [(id = "pos", table = "main", shape = [2])],),))
+        write_table!(w, "main", OrderedDict("t" => [0.0, 1.0], "pos[1]" => [1.0, 2.0], "pos[2]" => [3.0, 4.0]))
+        close(w)
+        pos = load_results(joinpath(tmp, "vec.pbr"))["pos"]
+        @test pos.value == [1.0 3.0; 2.0 4.0]
+
+        @test_throws PbrError save_results(joinpath(tmp, "no-t.pbr"), (x = [1.0],))
+        @test !ispath(joinpath(tmp, ".no-t.pbr.writing"))
+        @test_throws PbrError load_results(joinpath(FIXTURES, "read", "container", "unknown-kind", "file.pbr"))
+        @test_throws PbrRefused load_results(joinpath(FIXTURES, "read", "container", "newer-major", "file.pbr"))
+    end
+end
+
 @testset "pbr: the manifest's TOML" begin
     m = JulixBase.read_toml("""
         # a comment

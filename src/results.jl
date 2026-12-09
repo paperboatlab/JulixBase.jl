@@ -4,6 +4,7 @@
 #     r = load_results("runs/motor-step.pbr")      # a zip or a folder
 #     r["motor.w"]                                  # a Series: t, value, unit
 #     r.parameters, r.origin, r.views               # parameters.csv's rows, [origin], [[results.view]]
+#     save_results("out.pbr", (t = [0.0, 0.5], x = [1.0, 0.5]); units = Dict("x" => "m"))
 #
 # Every double is written in the container's one spelling (container.md 3.3) and read back bit for bit; what a newer
 # minor adds is kept on rewrite and counted in `unknown`.
@@ -256,3 +257,368 @@ end
 Tables.istable(::Type{Results}) = true
 Tables.columnaccess(::Type{Results}) = true
 Tables.columns(r::Results) = results_table(r)
+
+# ---- writing ----
+
+# The keys results.md gives as doubles, written as doubles when given whole numbers
+as_doubles(v::Bool) = v
+as_doubles(v::Integer) = Float64(v)
+as_doubles(v::AbstractVector) = Any[as_doubles(x) for x in v]
+as_doubles(v::AbstractDict) = TomlTable(k => as_doubles(x) for (k, x) in v)
+as_doubles(v) = v
+
+function results_doubles!(m::TomlTable)
+    section = get(m, "results", nothing)
+    section isa AbstractDict || return m
+    for (sub, key) in RESULTS_DOUBLES
+        if sub == "tolerance"
+            get(section, "tolerance", nothing) isa AbstractDict && (section["tolerance"] = as_doubles(section["tolerance"]))
+            continue
+        end
+        items = get(section, sub, nothing)
+        for item in (items isa AbstractVector ? items : items isa AbstractDict ? [items] : [])
+            item isa AbstractDict && haskey(item, key) && (item[key] = as_doubles(item[key]))
+        end
+    end
+    m
+end
+results_doubles!(m) = m
+
+function format_typed(v, type)
+    (v === nothing || v === missing) && return nothing
+    type == "f64" && return format_double(v)
+    if type == "i64"
+        v isa AbstractString && return (parse_i64(v); String(v))
+        typemin(Int64) <= v <= typemax(Int64) || throw(PbrError("$v is past an i64"))
+        return string(Int64(v))
+    end
+    type == "bool" && return v ? "1" : "0"
+    string(v)
+end
+
+# Where a source is copied: sources/<its path>, a package's file under the package's path less its extension
+# (stations/motor-msd.pst/main.cpp to sources/stations/motor-msd/main.cpp, container.md 4.1)
+function source_copy(path::AbstractString)
+    names = split(path, '/')
+    for i in 1:length(names)-1
+        endswith(names[i], ".pst") && (names[i] = names[i][1:end-4])
+    end
+    "sources/" * join(names, '/')
+end
+
+"""`script_origin()`: the `[origin]` of a script in this Julia (`app = "script"`, `engine_version = "julia 1.11.2"`)."""
+script_origin() = TomlTable("app" => "script", "engine_version" => "julia $VERSION")
+
+"""
+`machine_environment()`: this machine, for `[environment]`: `os` (`linux`, `darwin`, `windows`), `os_version` (the
+kernel's release; Windows' version), `arch` (Julia's `Sys.ARCH`), `cpu` (its model) and `cores` (logical), as
+paperboat's Python library gives them.
+"""
+function machine_environment()
+    os = Sys.islinux() ? "linux" : Sys.isapple() ? "darwin" : Sys.iswindows() ? "windows" : lowercase(string(Sys.KERNEL))
+    version = try
+        Sys.iswindows() ? string(Sys.windows_version()) : readchomp(`uname -r`)
+    catch
+        ""
+    end
+    env = TomlTable("os" => os, "os_version" => version, "arch" => string(Sys.ARCH))
+    cpu = try
+        strip(first(Sys.cpu_info()).model)
+    catch
+        ""
+    end
+    isempty(cpu) || (env["cpu"] = String(cpu))
+    env["cores"] = Sys.CPU_THREADS
+    env
+end
+
+"""A table being written row by row (`open_table`): `push!(rows, row)`, a value per column in order; `flush(rows)`."""
+mutable struct TableRows
+    entry::TomlTable
+    ids::Vector{String}
+    types::Vector{String}
+    io::IO
+    rows::Int
+end
+function TableRows(entry, ids, types, io)
+    write(io, format_row(ids))
+    TableRows(entry, ids, types, io, 0)
+end
+function Base.push!(r::TableRows, row)
+    length(row) == length(r.ids) || throw(PbrError("table $(r.entry["id"]): $(length(row)) values for $(length(r.ids)) columns"))
+    write(r.io, format_row(format_typed(v, ty) for (v, ty) in zip(row, r.types)))
+    r.rows += 1
+    r
+end
+Base.flush(r::TableRows) = flush(r.io)
+
+"""
+    ResultsWriter(target, manifest = nothing; copy_limit = 8 MiB)
+
+Writes a results file (results.md). `manifest` is what the caller gives (a Dict or NamedTuple, its order kept): the
+container's keys and `results` with its tables and signals, without what the writer adds (each table's `part` and
+`rows`, a copied source's `sha256`, `bytes` and `copied`, the `[[part]]` list). `created` defaults to now and
+`origin` to a script in Julia.
+
+While it writes, the file is the folder `.<name>.writing/` beside the target, a valid results file a crash leaves
+behind; `close(w)` makes the zip and renames it onto the target (`form = :folder`: the folder form). Parts:
+`write_table!`, `open_table` (row by row), `add_source!`, `write_events!`, `write_parameters!`, `write_log!`.
+"""
+mutable struct ResultsWriter
+    manifest::TomlTable
+    copy_limit::Int
+    copied::Int
+    tables::OrderedDict{String, TableRows}
+    w::PbrWriter
+end
+
+function ResultsWriter(target::AbstractString, manifest = nothing; copy_limit::Integer = COPY_LIMIT)
+    m = manifest === nothing ? TomlTable() : as_table(manifest)
+    m["kind"] = "results"
+    haskey(m, "kind_version") || (m["kind_version"] = RESULTS_KIND_VERSION)
+    haskey(m, "created") || (m["created"] = PbrTime(format_time(floor(Dates.now(Dates.UTC), Dates.Second))))
+    haskey(m, "origin") || (m["origin"] = script_origin())
+    section = get!(TomlTable, m, "results")
+    get!(() -> Any[], section, "table")
+    get!(() -> Any[], section, "signal")
+    results_doubles!(m)
+    ResultsWriter(m, copy_limit, 0, OrderedDict{String, TableRows}(), PbrWriter(target, m; kind = RESULTS))
+end
+
+function table_entry!(w::ResultsWriter, table_id)
+    for t in w.manifest["results"]["table"]
+        t["id"] == table_id && return t
+    end
+    t = TomlTable("id" => String(table_id), "kind" => "variable")
+    push!(w.manifest["results"]["table"], t)
+    t
+end
+
+# a column's type from its values: Bool bool, an integer i64, text text, else f64 (missing anywhere)
+function infer_type(values)
+    T = nonmissingtype(eltype(values))
+    if T === Any || T === Union{}
+        vals = [v for v in values if v !== missing && v !== nothing]
+        isempty(vals) && return "f64"
+        all(v -> v isa Bool, vals) && return "bool"
+        all(v -> v isa Integer, vals) && return "i64"
+        all(v -> v isa AbstractString, vals) && return "text"
+        return "f64"
+    end
+    T <: Bool ? "bool" : T <: Integer ? "i64" : T <: AbstractString || T <: Symbol ? "text" : "f64"
+end
+
+# each column's type, from its signal; a column no signal names gets one (by its values)
+function column_types!(w::ResultsWriter, table_id, ids, columns = nothing)
+    by_column = Dict{String, String}()
+    for s in w.manifest["results"]["signal"]
+        get(s, "table", nothing) == table_id || continue
+        for e in element_ids(s)
+            by_column[e] = get(s, "type", "f64")
+        end
+    end
+    (isempty(ids) || ids[1] != "t") && throw(PbrError("table $table_id: its first column is t"))
+    types = ["f64"]
+    for i in ids[2:end]
+        if !haskey(by_column, i)
+            occursin('[', i) && throw(PbrError("table $table_id: column $i has no signal (an element of one with a shape?)"))
+            ty = columns === nothing ? "f64" : infer_type(columns[i])
+            s = TomlTable("id" => i, "table" => String(table_id))
+            ty == "f64" || (s["type"] = ty)
+            push!(w.manifest["results"]["signal"], s)
+            by_column[i] = ty
+        end
+        push!(types, by_column[i])
+    end
+    types
+end
+
+"""`open_table(w, id, ids) -> TableRows`: a table to write row by row, `ids` its columns, `t` first."""
+function open_table(w::ResultsWriter, table_id::AbstractString, ids)
+    ids = String[string(i) for i in ids]
+    entry = table_entry!(w, table_id)
+    types = column_types!(w, table_id, ids)
+    haskey(entry, "part") || (entry["part"] = "tables/$table_id.csv")
+    rows = TableRows(entry, ids, types, append_part(w.w, entry["part"]; type = "text/csv", role = "table"))
+    w.tables[table_id] = rows
+    w.w.manifest = w.manifest
+    write_manifest(w.w)
+    rows
+end
+
+"""`write_table!(w, id, columns)`: a whole table, `columns` id => values (an OrderedDict, a NamedTuple, pairs), `t` first."""
+function write_table!(w::ResultsWriter, table_id::AbstractString, columns)
+    cols = OrderedDict{String, Any}(string(k) => v for (k, v) in pairs(columns))
+    length(Set(length(v) for v in values(cols))) > 1 && throw(PbrError("table $table_id: columns of different lengths"))
+    ids = collect(keys(cols))
+    entry = table_entry!(w, table_id)
+    types = column_types!(w, table_id, ids, cols)
+    haskey(entry, "part") || (entry["part"] = "tables/$table_id.csv")
+    rows = TableRows(entry, ids, types, append_part(w.w, entry["part"]; type = "text/csv", role = "table"))
+    vs = collect(values(cols))
+    for i in eachindex(vs[1])
+        push!(rows, [v[i] for v in vs])
+    end
+    w.tables[table_id] = rows
+    w
+end
+
+"""
+`add_source!(w, path, data; copied = nothing, role = nothing)`: a source that made the run (container.md 4.1): its hash
+and size in its `[[source]]` (added with `role` when the manifest has none for `path`); plain text is copied in, up to
+the writer's limit, to `copied` (`sources/<path>` by default).
+"""
+function add_source!(w::ResultsWriter, path::AbstractString, data; copied = nothing, role = nothing)
+    bytes = data isa AbstractString ? Vector{UInt8}(codeunits(data)) : Vector{UInt8}(data)
+    sources = get!(() -> Any[], w.manifest, "source")
+    i = findfirst(s -> get(s, "path", nothing) == path, sources)
+    entry = if i === nothing
+        e = TomlTable("path" => String(path))
+        role === nothing || (e["role"] = String(role))
+        push!(sources, e)
+        e
+    else
+        sources[i]
+    end
+    entry["sha256"] = "sha256:" * bytes2hex(SHA.sha256(bytes))
+    entry["bytes"] = length(bytes)
+    if isvalid(String, bytes) && w.copied + length(bytes) <= w.copy_limit
+        entry["copied"] = something(copied, source_copy(path))
+        w.copied += length(bytes)
+        add_part!(w.w, entry["copied"], bytes; type = media_type(path), role = "source")
+    else
+        delete!(entry, "copied")
+    end
+    w
+end
+
+function write_rows!(w::ResultsWriter, path, role, header, rows, cell)
+    io = append_part(w.w, path; type = "text/csv", role)
+    write(io, format_row(header))
+    for row in rows
+        write(io, format_row(cell(h, row_get(row, h)) for h in header))
+    end
+end
+row_get(row::AbstractDict, h) = haskey(row, h) ? row[h] : get(row, Symbol(h), nothing)
+row_get(row::NamedTuple, h) = get(row, Symbol(h), nothing)
+text_cell(v) = v === nothing || v === missing ? nothing : string(v)
+
+"""`write_events!(w, rows)`: events.csv, rows (NamedTuples or Dicts) of `t`, `kind`, `name`, `value`, `note`."""
+write_events!(w::ResultsWriter, rows) =
+    write_rows!(w, "events.csv", "events", EVENTS_HEADER, rows, (h, v) -> h == "t" ? format_typed(v, "f64") : text_cell(v))
+
+"""
+`write_parameters!(w, rows)`: parameters.csv, rows of `kind`, `name`, `value`, `type`, `unit`, `path`, `description`. A
+value that isn't text is spelt as its type (given, or `f64` for a float, `i64` for an integer, `bool` for a Bool).
+"""
+function write_parameters!(w::ResultsWriter, rows)
+    out = map(rows) do row
+        d = OrderedDict{String, Any}(string(k) => v for (k, v) in pairs(row))
+        v = get(d, "value", nothing)
+        if v !== nothing && v !== missing && !(v isa AbstractString)
+            ty = something(get(d, "type", nothing), v isa Bool ? "bool" : v isa Integer ? "i64" : "f64")
+            d["type"], d["value"] = ty, format_typed(v, ty)
+        end
+        get(d, "type", nothing) === nothing && (d["type"] = "text")
+        d
+    end
+    write_rows!(w, "parameters.csv", "parameters", PARAMETERS_HEADER, out, (h, v) -> text_cell(v))
+end
+
+"""`write_log!(w, rows)`: log.csv, rows of `wall` (a `DateTime` in UTC, or its RFC 3339 text), `t`, `level`, `source`, `text`."""
+write_log!(w::ResultsWriter, rows) =
+    write_rows!(w, "log.csv", "log", LOG_HEADER, rows, (h, v) ->
+        v === nothing || v === missing ? nothing : h == "wall" ? format_time(v) : h == "t" ? format_typed(v, "f64") : string(v))
+
+"""`close(w::ResultsWriter; form = :zip)`: every table's `rows` in the manifest, then the container closed (`PbrWriter`)."""
+function Base.close(w::ResultsWriter; form::Symbol = :zip)
+    for rows in values(w.tables)
+        rows.entry["rows"] = rows.rows
+    end
+    w.w.manifest = w.manifest
+    close(w.w; form)
+end
+
+"""`abort!(w::ResultsWriter)`: stop without a file."""
+abort!(w::ResultsWriter) = abort!(w.w)
+
+# A table's columns, t first: any Tables.jl table, or id => values
+function table_columns(table)
+    cols = if Tables.istable(table)
+        c = Tables.columns(table)
+        OrderedDict{String, Any}(string(n) => Tables.getcolumn(c, n) for n in Tables.columnnames(c))
+    else
+        OrderedDict{String, Any}(string(k) => v for (k, v) in pairs(table))
+    end
+    haskey(cols, "t") || throw(PbrError("a results table has a time column, t"))
+    out = OrderedDict{String, Any}("t" => cols["t"])
+    for (k, v) in cols
+        k == "t" || (out[k] = v)
+    end
+    out
+end
+
+"""
+    save_results(path, table; units, title, description, manifest, sources, events, parameters, log, form = :zip)
+
+Write a results file in one go from any Tables.jl table with a time column `t` (a NamedTuple of vectors, a
+DataFrame, a `SystemRun`), or several: `Dict("main" => table, "ctrl" => table2)`. Each other column is a signal, its
+type by its element type (`Float64` f64, an integer i64, `Bool` bool, a string text; `missing` where it has no sample).
+
+- `units`: signal id => unit; `title`, `description`: the user's words.
+- `manifest`: as `ResultsWriter` takes it; by default a script's (`origin`), with this machine in `[environment]`.
+- `sources`: `(path, text or data, copied?, role?)` each (NamedTuples or Dicts).
+- `events`, `parameters`, `log`: their rows (`write_events!`, `write_parameters!`, `write_log!`).
+"""
+function save_results(path::AbstractString, table; units = nothing, title = nothing, description = nothing,
+                      manifest = nothing, sources = (), events = nothing, parameters = nothing, log = nothing,
+                      form::Symbol = :zip)
+    tables = table isa AbstractDict && all(v -> !(v isa AbstractVector), values(table)) ?
+             OrderedDict{String, Any}(string(k) => v for (k, v) in table) : OrderedDict{String, Any}("main" => table)
+    m = manifest === nothing ? TomlTable("environment" => machine_environment()) : as_table(manifest)
+    title === nothing || (m["title"] = String(title))
+    description === nothing || (m["description"] = String(description))
+    w = ResultsWriter(path, m)
+    try
+        for s in sources
+            add_source!(w, row_get(s, "path"), something(row_get(s, "data"), row_get(s, "text"));
+                        copied = row_get(s, "copied"), role = row_get(s, "role"))
+        end
+        for (id, t) in tables
+            write_table!(w, id, table_columns(t))
+        end
+        if units !== nothing
+            for s in w.manifest["results"]["signal"]
+                u = row_get(units, s["id"])
+                u === nothing || (s["unit"] = String(u))
+            end
+        end
+        events === nothing || write_events!(w, events)
+        parameters === nothing || write_parameters!(w, parameters)
+        log === nothing || write_log!(w, log)
+        close(w; form)
+    catch
+        abort!(w)
+        rethrow()
+    end
+    path
+end
+
+"""
+    rewrite_results(source, target; title, description, views, add_view, form = :zip)
+
+Write a results file again with its title, description or views changed, keeping every part, key and column it
+doesn't know as it was (container.md 5.1): `views` replaces them all, `add_view` appends one.
+"""
+function rewrite_results(source::AbstractString, target::AbstractString; title = nothing, description = nothing,
+                         views = nothing, add_view = nothing, form::Symbol = :zip)
+    edit(m) = begin
+        title === nothing || (m["title"] = String(title))
+        description === nothing || (m["description"] = String(description))
+        section = get!(TomlTable, m, "results")
+        views === nothing || (section["view"] = Any[as_table(v) for v in views])
+        add_view === nothing || push!(get!(() -> Any[], section, "view"), as_table(add_view))
+        results_doubles!(m)
+    end
+    rewrite_pbr(source, target; edit, form)
+end
