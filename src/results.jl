@@ -97,27 +97,7 @@ end
 narrow(v::Vector) = isempty(v) ? v : identity.(v)
 
 """
-One signal of a results file: `name` (its id), `t` and `value` (for a vector or a matrix signal a matrix, a row per
-time and a column per element, row-major), `unit`, and `signal`, its manifest entry. A table (Tables.jl) of `t` and
-`value`.
-"""
-struct ResultSeries
-    name::String
-    t::Vector
-    value::AbstractArray
-    unit::Union{Nothing, String}
-    signal::TomlTable
-end
-Base.length(s::ResultSeries) = length(s.t)
-Base.show(io::IO, s::ResultSeries) =
-    print(io, "Series(", s.name, ": ", length(s.t), " samples", s.unit === nothing ? "" : ", $(s.unit)", ")")
-Tables.istable(::Type{ResultSeries}) = true
-Tables.columnaccess(::Type{ResultSeries}) = true
-Tables.columns(s::ResultSeries) = s.value isa AbstractVector ? (t = s.t, value = s.value) :
-    NamedTuple{(:t, Symbol.(element_ids(s.signal))...)}((s.t, eachcol(s.value)...))
-
-"""
-A results file read (`load_results`): `r["motor.w"]` a series of one signal (`t`, `value`, `unit`); `keys(r)` the
+A results file read (`load_results`): `r["motor.w"]` a [`Series`](@ref) of one signal (`t`, `value`, `unit`, ...); `keys(r)` the
 signals; `r.parameters`, `r.events`, `r.log` its parts' rows (each a NamedTuple by column: `t` a `Float64`, the
 rest text, `missing` where a cell is); `r.origin`, `r.environment`, `r.sources`, `r.components`, `r.seeds`, `r.run`,
 `r.solver`, `r.views`, `r.title`, `r.description`; `r.tables` and `r.signals` (their manifest entries by id);
@@ -236,13 +216,48 @@ function results_table(r::Results, table_id::AbstractString = first(keys(r.table
     NamedTuple{Tuple(Symbol.(keys(cols)))}(Tuple(values(cols)))
 end
 
+function _results_events(rows::Vector{NamedTuple}, signal_id::AbstractString)
+    out = Event[]
+    for row in rows
+        if hasproperty(row, :signal)
+            sig = getproperty(row, :signal)
+            (sig === missing || sig == signal_id) || continue
+        end
+        t_val = hasproperty(row, :t) ? getproperty(row, :t) : missing
+        t_val isa Real || continue
+        nm = hasproperty(row, :name) ? getproperty(row, :name) : missing
+        nm_str = nm === missing ? "" : string(nm)
+        kind = hasproperty(row, :kind) ? getproperty(row, :kind) : nothing
+        val = hasproperty(row, :value) ? getproperty(row, :value) : nothing
+        note = hasproperty(row, :note) ? getproperty(row, :note) : nothing
+        push!(out, Event(t_val, nm_str; kind, value = val, note))
+    end
+    out
+end
+
 function Base.getindex(r::Results, signal_id::AbstractString)
     s = get(r.signals, signal_id, nothing)
     s === nothing && throw(KeyError(signal_id))
-    cols = r.columns[s["table"]]
+    tbl_id = s["table"]
+    cols = r.columns[tbl_id]
     ids = element_ids(s)
-    value = haskey(s, "shape") && !isempty(s["shape"]) ? reduce(hcat, [cols[e] for e in ids]) : cols[ids[1]]
-    ResultSeries(signal_id, cols["t"], value, get(s, "unit", nothing), s)
+    shape = get(s, "shape", nothing)
+    value = if shape === nothing || isempty(shape)
+        cols[ids[1]]
+    elseif length(shape) == 1
+        _combine_columns([cols[e] for e in ids])
+    elseif length(shape) == 2
+        _combine_columns_3d([cols[e] for e in ids], Int(shape[1]), Int(shape[2]))
+    else
+        _combine_columns([cols[e] for e in ids])
+    end
+    interp_raw = get(s, "interpolation", nothing)
+    interpolation = interp_raw == "hold" ? :hold : interp_raw == "none" ? :none : :linear
+    tbl = r.tables[tbl_id]
+    dt = get(tbl, "kind", nothing) == "fixed" && haskey(tbl, "dt") ? Float64(tbl["dt"]) : nothing
+    events = _results_events(r.events, signal_id)
+    Series(cols["t"], value; name = String(signal_id), unit = get(s, "unit", nothing),
+           interpolation, events, dt, description = get(s, "description", nothing))
 end
 
 """`primary_source(r)`: the source that decides stale (container.md 2.3), the first whose role is flow, model, script or cell."""
