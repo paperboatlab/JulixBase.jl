@@ -1,0 +1,80 @@
+{
+  "about": "PATCH writes a meta mark, merged with the one before it (write/edit-meta).",
+  "service": {
+    "via": "paperboatd 0.9.0",
+    "by": "cyyth@selkie"
+  },
+  "root": {
+    "write": true,
+    "files": {
+      "runs/step.pbr": "write/edit-meta/source.pbr"
+    }
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "PATCH",
+        "path": "file",
+        "query": {
+          "path": "runs/step.pbr"
+        },
+        "headers": {
+          "If-Match": "\"sha256:a765c128893cf5d46da00517e188deffea1875a37e1199877c0e60373a3d2b9f\"",
+          "Paperboat-Pbr": "0"
+        },
+        "body": {
+          "app": "articula",
+          "app_version": "0.9.0",
+          "description": "Pole-placed gain",
+          "views": [
+            {
+              "name": "Position",
+              "mode": "time",
+              "signals": [
+                "x"
+              ],
+              "x": [
+                0.0,
+                2.0
+              ]
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "ETag": "\"sha256:1d1d0b28b2cd90f2a8863e360f9c7866b7f190453560699426cb903d3a87bbb6\""
+        },
+        "json": {
+          "edit": 1,
+          "mark": {
+            "at": "2026-12-14T15:20:41Z",
+            "app": "articula",
+            "app_version": "0.9.0",
+            "via": "paperboatd 0.9.0",
+            "by": "cyyth@selkie",
+            "what": "meta",
+            "summary": "Changed title, description, views",
+            "undo": "edits/1.ndjson"
+          }
+        }
+      },
+      "clock": "2026-12-14T15:20:41Z"
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "manifest",
+        "query": {
+          "path": "runs/step.pbr",
+          "as": "toml"
+        }
+      },
+      "response": {
+        "status": 200,
+        "file": "write/edit-meta/folder/manifest.toml"
+      }
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "writer": {
+    "at": {
+      "datetime": "2026-12-14T15:20:41Z"
+    },
+    "via": "paperboatd 0.9.0",
+    "by": "cyyth@selkie"
+  },
+  "edit": {
+    "app": "articula",
+    "app_version": "0.9.0",
+    "note": "Sensor spike removed",
+    "ops": [
+      {
+        "op": "set",
+        "table": "main",
+        "column": "x",
+        "rows": [
+          4
+        ],
+        "values": [
+          {
+            "f64": "4010000000000000"
+          }
+        ]
+      },
+      {
+        "op": "clear",
+        "table": "main",
+        "column": "v",
+        "rows": [
+          3,
+          4
+        ]
+      },
+      {
+        "op": "delete_rows",
+        "table": "main",
+        "rows": [
+          5
+        ]
+      }
+    ]
+  }
+}

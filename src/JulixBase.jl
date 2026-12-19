@@ -12,6 +12,7 @@ module JulixBase
 
 using JSON3
 using SHA: SHA
+using Sockets: Sockets
 using TOML: TOML
 using Artifacts: Artifacts
 using Libdl: Libdl
@@ -42,6 +43,7 @@ include("series_ops.jl")
 include("run.jl")
 include("linearize.jl")
 include("psf.jl")
+include("pbr_service.jl")
 include("results.jl")
 
 """`reset_queues!()`: drop every recorded event and run (a kernel `reset`)."""

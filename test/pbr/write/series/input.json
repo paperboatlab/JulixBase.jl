@@ -1,0 +1,140 @@
+{
+  "manifest": {
+    "created": {
+      "datetime": "2026-12-14T09:00:00Z"
+    },
+    "origin": {
+      "app": "julix",
+      "app_version": "0.6.0",
+      "engine_version": "julia 1.11.2",
+      "paperboat_version": "0.10.0"
+    },
+    "results": {
+      "table": [
+        {
+          "id": "cmd",
+          "kind": "changes"
+        },
+        {
+          "id": "main",
+          "kind": "fixed",
+          "dt": {
+            "f64": "3fe0000000000000"
+          }
+        }
+      ],
+      "signal": [
+        {
+          "id": "u",
+          "table": "cmd",
+          "name": "Command",
+          "unit": "V",
+          "interpolation": "hold"
+        },
+        {
+          "id": "pos",
+          "table": "main",
+          "name": "Position",
+          "unit": "m",
+          "shape": [
+            3
+          ],
+          "labels": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "id": "temp",
+          "table": "main",
+          "name": "Temperature",
+          "unit": "K",
+          "start_date": {
+            "datetime": "2026-12-14T09:00:00Z"
+          }
+        }
+      ]
+    }
+  },
+  "tables": {
+    "cmd": {
+      "t": [
+        "0000000000000000",
+        "3ff0000000000000",
+        "4004000000000000"
+      ],
+      "u": [
+        "0000000000000000",
+        "4028000000000000",
+        "4018000000000000"
+      ]
+    },
+    "main": {
+      "t": [
+        "0000000000000000",
+        "3fe0000000000000",
+        "3ff0000000000000",
+        "3ff8000000000000"
+      ],
+      "pos[1]": [
+        "0000000000000000",
+        "3fd0000000000000",
+        "3fe0000000000000",
+        "3fe8000000000000"
+      ],
+      "pos[2]": [
+        "3ff0000000000000",
+        "3ff199999999999a",
+        "3ff3333333333333",
+        "3ff4cccccccccccd"
+      ],
+      "pos[3]": [
+        "4000000000000000",
+        "4000666666666666",
+        "4000cccccccccccd",
+        "4001333333333333"
+      ],
+      "temp": [
+        "4072526666666666",
+        "4072680000000000",
+        "4072840000000000",
+        "40727c0000000000"
+      ]
+    }
+  },
+  "events": [
+    {
+      "t": "3ff0000000000000",
+      "kind": "mode",
+      "name": "step",
+      "value": "high",
+      "note": "command step",
+      "signal": "u"
+    },
+    {
+      "t": "3ff8000000000000",
+      "kind": "crossing",
+      "name": "peak",
+      "value": null,
+      "note": "above limit",
+      "signal": "temp"
+    },
+    {
+      "t": "4004000000000000",
+      "kind": "when",
+      "name": "settle",
+      "value": null,
+      "note": null,
+      "signal": "u"
+    },
+    {
+      "t": "4008000000000000",
+      "kind": "stop",
+      "name": "stop",
+      "value": null,
+      "note": "stop time reached",
+      "signal": null
+    }
+  ]
+}

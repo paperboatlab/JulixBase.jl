@@ -1,0 +1,138 @@
+{
+  "about": "POST undo puts back what the edit replaced and is a mark itself (write/undo).",
+  "service": {
+    "via": "paperboatd 0.9.0",
+    "by": "cyyth@selkie"
+  },
+  "root": {
+    "write": true,
+    "files": {
+      "runs/step.pbr": "write/undo/source.pbr"
+    }
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "undo",
+        "query": {
+          "path": "runs/step.pbr",
+          "edit": "1"
+        },
+        "headers": {
+          "If-Match": "\"sha256:165c99c6cf61d8b64fae09bb7dab13fb2400385024fd07cb966f3c1fe3e1ee79\"",
+          "Paperboat-Pbr": "0"
+        },
+        "body": {
+          "app": "articula",
+          "app_version": "0.9.0"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "ETag": "\"sha256:e0c0bceea61bbaec5d5fcde21f928c7b4925600ed5631f5991494772ed150a67\""
+        },
+        "json": {
+          "edit": 2,
+          "mark": {
+            "at": "2026-12-14T15:31:05Z",
+            "app": "articula",
+            "app_version": "0.9.0",
+            "via": "paperboatd 0.9.0",
+            "by": "cyyth@selkie",
+            "what": "undo",
+            "summary": "Undid edit 1",
+            "undoes": 1,
+            "parts": [
+              "tables/main.csv"
+            ],
+            "before": [
+              "sha256:29d7f91f28eed49330e56ac02afad3fe1c4e0e90e56a58366a62096c013c6273"
+            ],
+            "after": [
+              "sha256:2d04a98571d1ad5add0c7288f605963196226b226f541213400445992bcc6c04"
+            ],
+            "spans": [
+              {
+                "table": "main",
+                "from": 1.5,
+                "to": 2.5
+              }
+            ],
+            "undo": "edits/2.ndjson"
+          }
+        }
+      },
+      "clock": "2026-12-14T15:31:05Z"
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "manifest",
+        "query": {
+          "path": "runs/step.pbr",
+          "as": "toml"
+        }
+      },
+      "response": {
+        "status": 200,
+        "file": "write/undo/folder/manifest.toml"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "part",
+        "query": {
+          "path": "runs/step.pbr",
+          "part": "tables/main.csv"
+        }
+      },
+      "response": {
+        "status": 200,
+        "file": "write/undo/folder/tables/main.csv"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "part",
+        "query": {
+          "path": "runs/step.pbr",
+          "part": "edits/2.ndjson"
+        }
+      },
+      "response": {
+        "status": 200,
+        "file": "write/undo/folder/edits/2.ndjson"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "undo",
+        "query": {
+          "path": "runs/step.pbr",
+          "edit": "1"
+        },
+        "headers": {
+          "If-Match": "\"sha256:e0c0bceea61bbaec5d5fcde21f928c7b4925600ed5631f5991494772ed150a67\"",
+          "Paperboat-Pbr": "0"
+        },
+        "body": {
+          "app": "articula"
+        }
+      },
+      "response": {
+        "status": 409,
+        "json": {
+          "error": {
+            "code": "conflict",
+            "message": "@any"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -702,15 +702,17 @@ end
 # The keys the container names, in its order: a writer writes them so, a reader counts the others as unknown.
 const PBR_CONTAINER_KEYS = Dict{Tuple, Vector{String}}(
     () => ["format", "kind", "version", "kind_version", "state", "created", "title", "description", "origin",
-           "environment", "source", "component", "seed", "part"],
-    ("origin",) => ["app", "app_version", "engine_version", "paperboat_version"],
+           "environment", "source", "component", "seed", "part", "edit"],
+    ("origin",) => ["app", "app_version", "engine_version", "paperboat_version", "saved"],
     ("environment",) => ["os", "os_version", "arch", "cpu", "cores"],
     ("source",) => ["path", "role", "sha256", "bytes", "copied"],
     ("component",) => ["kind", "name", "version", "sha256"],
     ("seed",) => ["path", "value"],
     ("part",) => ["path", "type", "bytes", "sha256", "role"],
+    ("edit",) => ["at", "app", "app_version", "via", "by", "account", "what", "summary", "note", "undoes", "from",
+                  "parts", "before", "after", "spans", "undo"],
 )
-const PBR_CONTAINER_ROLES = Set(["source", "log", "extension"])
+const PBR_CONTAINER_ROLES = Set(["source", "log", "extension", "undo"])
 
 """
 What the library knows of a kind: its name and version (`"major.minor"`), its part roles, its section's keys in order
@@ -897,6 +899,7 @@ end
 
 function raw_bytes(z, entries, path)
     e = entries[path]
+    e isa Vector{UInt8} && return e
     z === nothing ? read(e) : ZipArchives.zip_readentry(z, e)
 end
 

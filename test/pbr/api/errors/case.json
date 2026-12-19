@@ -1,0 +1,130 @@
+{
+  "about": "The error codes and statuses: a bad path, a missing file, a kind route on an unknown kind, read-only, a missing header, a stale If-Match.",
+  "root": {
+    "write": true,
+    "files": {
+      "runs/minimal.pbr": "read/results/minimal/file.pbr",
+      "runs/sketch.pbr": "read/container/unknown-kind/file.pbr"
+    }
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "head",
+        "query": {
+          "path": "../minimal.pbr"
+        }
+      },
+      "response": {
+        "status": 400,
+        "json": {
+          "error": {
+            "code": "path",
+            "message": "@any"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "head",
+        "query": {
+          "path": "runs/none.pbr"
+        }
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "error": {
+            "code": "missing",
+            "message": "@any"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/signals",
+        "query": {
+          "path": "runs/sketch.pbr"
+        }
+      },
+      "response": {
+        "status": 422,
+        "json": {
+          "error": {
+            "code": "version",
+            "message": "@any"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "head",
+        "query": {
+          "path": "runs/sketch.pbr"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": "@any"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "edit",
+        "query": {
+          "path": "runs/minimal.pbr"
+        },
+        "headers": {
+          "Paperboat-Pbr": null
+        },
+        "body": {
+          "app": "articula",
+          "ops": []
+        }
+      },
+      "response": {
+        "status": 403,
+        "json": {
+          "error": {
+            "code": "refused",
+            "message": "@any"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "edit",
+        "query": {
+          "path": "runs/minimal.pbr"
+        },
+        "headers": {
+          "If-Match": "\"sha256:0000000000000000000000000000000000000000000000000000000000000000\"",
+          "Paperboat-Pbr": "0"
+        },
+        "body": {
+          "app": "articula",
+          "ops": []
+        }
+      },
+      "response": {
+        "status": 412,
+        "json": {
+          "error": {
+            "code": "hash",
+            "message": "@any"
+          }
+        }
+      }
+    }
+  ]
+}

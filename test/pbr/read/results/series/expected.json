@@ -1,0 +1,193 @@
+{
+  "forms": [
+    "folder",
+    "zip"
+  ],
+  "opens": "kind",
+  "state": "complete",
+  "manifest": {
+    "format": "paperboat",
+    "kind": "results",
+    "version": "1.0",
+    "kind_version": "1.1",
+    "state": "complete",
+    "created": {
+      "datetime": "2026-12-14T09:00:00Z"
+    },
+    "origin": {
+      "app": "julix",
+      "app_version": "0.6.0",
+      "engine_version": "julia 1.11.2",
+      "paperboat_version": "0.10.0"
+    },
+    "part": [
+      {
+        "path": "events.csv",
+        "type": "text/csv",
+        "bytes": 150,
+        "sha256": "a546d7f2cacfae87c15aba7ebd2d6a5a4e1ac98cab39f259483c48ffac05f34b",
+        "role": "events"
+      },
+      {
+        "path": "tables/cmd.csv",
+        "type": "text/csv",
+        "bytes": 19,
+        "sha256": "a36365556742c8f84375d5e202a35642bb362b3a07f7663e4ed111a0f207e3c9",
+        "role": "table"
+      },
+      {
+        "path": "tables/main.csv",
+        "type": "text/csv",
+        "bytes": 113,
+        "sha256": "b70447e3b2655c1a030bec86fa67ecb1c492210b9a36b72c8d7d19fcb02e9e29",
+        "role": "table"
+      }
+    ],
+    "results": {
+      "table": [
+        {
+          "id": "cmd",
+          "part": "tables/cmd.csv",
+          "kind": "changes",
+          "rows": 3
+        },
+        {
+          "id": "main",
+          "part": "tables/main.csv",
+          "kind": "fixed",
+          "dt": {
+            "f64": "3fe0000000000000"
+          },
+          "rows": 4
+        }
+      ],
+      "signal": [
+        {
+          "id": "u",
+          "table": "cmd",
+          "name": "Command",
+          "unit": "V",
+          "interpolation": "hold"
+        },
+        {
+          "id": "pos",
+          "table": "main",
+          "name": "Position",
+          "unit": "m",
+          "shape": [
+            3
+          ],
+          "labels": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "id": "temp",
+          "table": "main",
+          "name": "Temperature",
+          "unit": "K",
+          "start_date": {
+            "datetime": "2026-12-14T09:00:00Z"
+          }
+        }
+      ]
+    }
+  },
+  "parts": {
+    "events.csv": {
+      "listed": true,
+      "hash": "ok"
+    },
+    "tables/cmd.csv": {
+      "listed": true,
+      "hash": "ok"
+    },
+    "tables/main.csv": {
+      "listed": true,
+      "hash": "ok"
+    }
+  },
+  "unknown": [],
+  "tables": {
+    "cmd": {
+      "t": [
+        "0000000000000000",
+        "3ff0000000000000",
+        "4004000000000000"
+      ],
+      "u": [
+        "0000000000000000",
+        "4028000000000000",
+        "4018000000000000"
+      ]
+    },
+    "main": {
+      "t": [
+        "0000000000000000",
+        "3fe0000000000000",
+        "3ff0000000000000",
+        "3ff8000000000000"
+      ],
+      "pos[1]": [
+        "0000000000000000",
+        "3fd0000000000000",
+        "3fe0000000000000",
+        "3fe8000000000000"
+      ],
+      "pos[2]": [
+        "3ff0000000000000",
+        "3ff199999999999a",
+        "3ff3333333333333",
+        "3ff4cccccccccccd"
+      ],
+      "pos[3]": [
+        "4000000000000000",
+        "4000666666666666",
+        "4000cccccccccccd",
+        "4001333333333333"
+      ],
+      "temp": [
+        "4072526666666666",
+        "4072680000000000",
+        "4072840000000000",
+        "40727c0000000000"
+      ]
+    }
+  },
+  "events": [
+    {
+      "t": "3ff0000000000000",
+      "kind": "mode",
+      "name": "step",
+      "value": "high",
+      "note": "command step",
+      "signal": "u"
+    },
+    {
+      "t": "3ff8000000000000",
+      "kind": "crossing",
+      "name": "peak",
+      "value": null,
+      "note": "above limit",
+      "signal": "temp"
+    },
+    {
+      "t": "4004000000000000",
+      "kind": "when",
+      "name": "settle",
+      "value": null,
+      "note": null,
+      "signal": "u"
+    },
+    {
+      "t": "4008000000000000",
+      "kind": "stop",
+      "name": "stop",
+      "value": null,
+      "note": "stop time reached",
+      "signal": null
+    }
+  ]
+}

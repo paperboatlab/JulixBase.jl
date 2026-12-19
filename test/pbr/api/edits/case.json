@@ -1,0 +1,86 @@
+{
+  "about": "The marks of a file edited then undone: newest first, what is in force, what can be undone.",
+  "root": {
+    "files": {
+      "runs/step.pbr": "write/undo/file.pbr"
+    }
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "edits",
+        "query": {
+          "path": "runs/step.pbr"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "edits": [
+            {
+              "at": "2026-12-14T15:31:05Z",
+              "app": "articula",
+              "app_version": "0.9.0",
+              "via": "paperboatd 0.9.0",
+              "by": "cyyth@selkie",
+              "what": "undo",
+              "summary": "Undid edit 1",
+              "undoes": 1,
+              "parts": [
+                "tables/main.csv"
+              ],
+              "before": [
+                "sha256:29d7f91f28eed49330e56ac02afad3fe1c4e0e90e56a58366a62096c013c6273"
+              ],
+              "after": [
+                "sha256:2d04a98571d1ad5add0c7288f605963196226b226f541213400445992bcc6c04"
+              ],
+              "spans": [
+                {
+                  "table": "main",
+                  "from": 1.5,
+                  "to": 2.5
+                }
+              ],
+              "undo": "edits/2.ndjson",
+              "n": 2,
+              "in_force": true,
+              "undoable": true
+            },
+            {
+              "at": "2026-12-14T15:20:41Z",
+              "app": "articula",
+              "app_version": "0.9.0",
+              "via": "paperboatd 0.9.0",
+              "by": "cyyth@selkie",
+              "what": "data",
+              "summary": "Set 1 value of x; Cleared 2 values of v; Deleted 1 row of main",
+              "note": "Sensor spike removed",
+              "parts": [
+                "tables/main.csv"
+              ],
+              "before": [
+                "sha256:2d04a98571d1ad5add0c7288f605963196226b226f541213400445992bcc6c04"
+              ],
+              "after": [
+                "sha256:29d7f91f28eed49330e56ac02afad3fe1c4e0e90e56a58366a62096c013c6273"
+              ],
+              "spans": [
+                {
+                  "table": "main",
+                  "from": 1.5,
+                  "to": 2.5
+                }
+              ],
+              "undo": "edits/1.ndjson",
+              "n": 1,
+              "in_force": false,
+              "undoable": false
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

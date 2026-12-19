@@ -1,0 +1,8 @@
+{
+  "forms": [
+    "folder",
+    "zip"
+  ],
+  "opens": false,
+  "refusal": "not-container"
+}

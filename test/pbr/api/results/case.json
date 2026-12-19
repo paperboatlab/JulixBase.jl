@@ -1,0 +1,191 @@
+{
+  "about": "The data routes on a two-rate file: signals, exact rows (CSV and columns frames), thin, at (hold and linear).",
+  "root": {
+    "files": {
+      "runs/two-rates.pbr": "read/results/two-rates/file.pbr"
+    }
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/signals",
+        "query": {
+          "path": "runs/two-rates.pbr"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "tables": [
+            {
+              "id": "main",
+              "kind": "variable",
+              "unit": "s",
+              "rows": 4,
+              "first": 0.0,
+              "last": 0.0031
+            },
+            {
+              "id": "ctrl",
+              "kind": "fixed",
+              "unit": "s",
+              "rows": 4,
+              "first": 0.0,
+              "last": 0.003
+            }
+          ],
+          "signals": [
+            {
+              "id": "motor.w",
+              "name": "Motor speed",
+              "unit": "rad/s",
+              "display_unit": "rpm",
+              "path": "motor.inertia.w",
+              "description": null,
+              "type": "f64",
+              "shape": null,
+              "columns": [
+                "motor.w"
+              ],
+              "interpolation": "linear",
+              "table": "main"
+            },
+            {
+              "id": "ctrl.u",
+              "name": "Command",
+              "unit": "V",
+              "display_unit": null,
+              "path": "ctrl.u",
+              "description": null,
+              "type": "f64",
+              "shape": null,
+              "columns": [
+                "ctrl.u"
+              ],
+              "interpolation": "hold",
+              "table": "ctrl"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/rows",
+        "query": {
+          "path": "runs/two-rates.pbr",
+          "table": "main",
+          "columns": "motor.w",
+          "as": "csv"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "text/csv"
+        },
+        "text": "t,motor.w\n0,0\n0.0007,0.35\n0.0019,0.94\n0.0031,1.52\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/rows",
+        "query": {
+          "path": "runs/two-rates.pbr",
+          "table": "main",
+          "columns": "motor.w",
+          "from": "0.0005",
+          "to": "0.002"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/vnd.paperboat.columns"
+        },
+        "base64": "eyJjb2x1bW5zIjpbeyJpZCI6InQiLCJ0eXBlIjoiZjY0In0seyJpZCI6Im1vdG9yLnciLCJ0eXBlIjoiZjY0In1dLCJyb3dzIjoyfQrHuriNBvBGP8WPMXctIV8/ZmZmZmZm1j8UrkfhehTuPw=="
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/thin",
+        "query": {
+          "path": "runs/two-rates.pbr",
+          "table": "main",
+          "columns": "motor.w",
+          "buckets": "2"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/vnd.paperboat.columns"
+        },
+        "base64": "eyJjb2x1bW5zIjpbeyJpZCI6InQiLCJ0eXBlIjoiZjY0In0seyJpZCI6Im1vdG9yLnciLCJ0eXBlIjoiZjY0In1dLCJyb3dzIjo0LCJmb3IiOiJtb3Rvci53In0KAAAAAAAAAADHuriNBvBGP8WPMXctIV8/E2HD0ytlaT8AAAAAAAAAAGZmZmZmZtY/FK5H4XoU7j9SuB6F61H4Pw=="
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/at",
+        "query": {
+          "path": "runs/two-rates.pbr",
+          "t": "0.0005",
+          "columns": "ctrl.u"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "t": 0.0005,
+          "values": {
+            "ctrl.u": 0.0
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/at",
+        "query": {
+          "path": "runs/two-rates.pbr",
+          "t": "0.0013",
+          "columns": "motor.w"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "t": 0.0013,
+          "values": {
+            "motor.w": 0.6449999999999999
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/rows",
+        "query": {
+          "path": "runs/two-rates.pbr",
+          "table": "nope"
+        }
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "error": {
+            "code": "missing",
+            "message": "@any"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+{
+  "about": "The service says what it is.",
+  "root": {
+    "files": {}
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "hello"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "protocol": "paperboat-pbr/0",
+          "version": "@any",
+          "container": {
+            "reads": "1.1",
+            "writes": "1.1"
+          },
+          "kinds": [
+            {
+              "kind": "results",
+              "kind_version": "1.1",
+              "label": "Paperboat results",
+              "served": true
+            }
+          ],
+          "limits": "@any"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "limits"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "manifest_bytes": 1048576,
+          "entries": 100000,
+          "path_bytes": 255,
+          "inflate_ratio": 1000,
+          "upload_bytes": "@any",
+          "json_bytes": 8388608,
+          "buckets": 8192,
+          "frame_rows": 65536,
+          "frame_bytes": 8388608,
+          "row_bytes": 16777216,
+          "records": 10000,
+          "cache_bytes": "@any"
+        }
+      }
+    }
+  ]
+}

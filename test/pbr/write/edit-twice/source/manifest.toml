@@ -1,0 +1,74 @@
+format = "paperboat"
+kind = "results"
+version = "1.1"
+kind_version = "1.0"
+state = "complete"
+created = 2026-12-09T14:42:09Z
+
+[origin]
+app = "simplicial"
+app_version = "0.4.1"
+engine_version = "0.4.1"
+paperboat_version = "0.9.2"
+
+[[part]]
+path = "edits/1.ndjson"
+type = "application/x-ndjson"
+bytes = 75
+sha256 = "6bea404ab9757846905f25f65133dc1ffbc8ce7f2d66605239c2a51788cc6578"
+role = "undo"
+
+[[part]]
+path = "edits/1/tables/main.csv"
+type = "text/csv"
+bytes = 58
+sha256 = "2d04a98571d1ad5add0c7288f605963196226b226f541213400445992bcc6c04"
+role = "undo"
+
+[[part]]
+path = "parameters.csv"
+type = "text/csv"
+bytes = 75
+sha256 = "f2fbf70d89b2569d84f81b3c45b5d77f162bce89173ebc01fe71dcf677ea5b8c"
+role = "parameters"
+
+[[part]]
+path = "tables/main.csv"
+type = "text/csv"
+bytes = 55
+sha256 = "4d9151f0b1fc8121dd808f1aa556d3edf850b474068b7bf9143e162fd5894df5"
+role = "table"
+
+[[edit]]
+at = 2026-12-14T15:20:41Z
+app = "articula"
+app_version = "0.9.0"
+via = "paperboatd 0.9.0"
+by = "cyyth@selkie"
+what = "data"
+summary = "Doubled x"
+parts = ["tables/main.csv"]
+before = ["sha256:2d04a98571d1ad5add0c7288f605963196226b226f541213400445992bcc6c04"]
+after = ["sha256:4d9151f0b1fc8121dd808f1aa556d3edf850b474068b7bf9143e162fd5894df5"]
+spans = [{ table = "main", from = 0.0, to = 2.5 }]
+undo = "edits/1.ndjson"
+
+[[results.table]]
+id = "main"
+part = "tables/main.csv"
+kind = "variable"
+rows = 6
+
+[[results.signal]]
+id = "x"
+table = "main"
+name = "Position"
+unit = "m"
+path = "mass.s"
+
+[[results.signal]]
+id = "v"
+table = "main"
+name = "Velocity"
+unit = "m/s"
+path = "mass.v"

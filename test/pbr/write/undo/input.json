@@ -1,0 +1,14 @@
+{
+  "writer": {
+    "at": {
+      "datetime": "2026-12-14T15:31:05Z"
+    },
+    "via": "paperboatd 0.9.0",
+    "by": "cyyth@selkie"
+  },
+  "undo": {
+    "app": "articula",
+    "app_version": "0.9.0",
+    "edit": 1
+  }
+}

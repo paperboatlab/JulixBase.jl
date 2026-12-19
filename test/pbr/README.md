@@ -1,8 +1,8 @@
 # The pbr conformance fixtures
 
 Every library that reads or writes a Paperboat container ([container.md](../container.md)) and its
-results kind ([results.md](../results.md)) MUST pass these, byte for byte: the kit's TypeScript, the
-engine's C++, JulixBase's Julia, paperboat's Python. A fixture changes only here.
+results kind ([results.md](../results.md)) MUST pass these, byte for byte: the kit's TypeScript, paperboat's
+C++ (`paperboat::pbr`) and Python, JulixBase's Julia. A fixture changes only here.
 
 ```
 numbers.csv            the one spelling of a double, and what a reader takes and refuses
@@ -10,6 +10,7 @@ read/container/<case>  what a reader of any kind takes, refuses or flags
 read/tables/<case>     the CSV dialect
 read/results/<case>    the results kind
 write/<case>           what a writer is given, and the bytes it must write
+api/<case>             the pbr API (../api.md): a root, requests and the answers they must get
 ```
 
 ## A case
@@ -24,8 +25,13 @@ write/<case>           what a writer is given, and the bytes it must write
 
 CI (`scripts/pbr-fixtures.py check`) makes every zip again and fails unless it is byte-identical to
 the one kept; validates every manifest against [manifest.schema.json](../manifest.schema.json); checks
-`numbers.csv` against a reference in Python (`float.hex`, `repr`'s digits); and checks each part's hash
-and size against its manifest where `expected.json` says they agree. The zips come from the script's
+`numbers.csv` against a reference in Python (`float.hex`, `repr`'s digits); checks each part's hash
+and size against its manifest where `expected.json` says they agree (and every part of a `write/` case);
+checks that the edit marks of every manifest chain (each mark's `before` is the `after` the last one left, the last
+`after` is the part's hash, the undo parts are there and read) and agree with `expected.json`'s `edits`; validates
+every [kinds/](../kinds/) file against its schema; and validates every API case against
+[api/case.schema.json](api/case.schema.json), the routes it asks for against [api.md](../api.md), and the files it
+names against the fixtures. The zips come from the script's
 own zip writer and deflate, so they don't depend on a zlib build.
 
 ## Values in JSON
@@ -80,16 +86,19 @@ A NaN read from a file compares equal to any NaN; every NaN a fixture writes is 
 - `manifest`: every key of the manifest, the unknown ones too, as values.
 - `parts`: every file but the manifest: `listed` (in `[[part]]`), `hash` (`ok`, `wrong`, or `unchecked`
   for a part not listed or a `writing` container).
-- `unknown`: what a reader of container 1.0 and results 1.0 doesn't know, kept and counted in its "not
+- `unknown`: what a reader of container 1.1 and results 1.1 doesn't know, kept and counted in its "not
   shown" line: `key <dotted path>` (the outermost unknown key; `results.signal[0].quality` for a key in
   the first signal), `part <path>` (a role the kind doesn't know), `table <id>` (a table kind),
   `signal <id>` (a signal type, skipped), `column <table>/<id>` (a column no signal names). An
   extension is never unknown.
-- `tables`, `events`, `parameters`, `log` (results): each table's columns as a reader of results 1.0
+- `tables`, `events`, `parameters`, `log` (results): each table's columns as a reader of results 1.1
   decodes them (`t` and every signal of a known type, a vector's or matrix's element columns by their
   ids); the other parts' rows as objects by column, `t` as bits, `value` as its cell's text, every
   other cell as text.
 - `stopped`: a `writing` container, read up to its last whole line.
+- `edits` and `edited` (a case with `[[edit]]`, container.md 2.8): for each mark in order, `{ "n", "what",
+  "in_force", "undoable" }` (is it in force; may it be undone now), and whether the file shows as Edited. CI
+  checks them against the marks with its own copy of the rule.
 
 ## input.json (write)
 
@@ -102,15 +111,28 @@ reader and pass `unzip -t`; the zip's own bytes are not compared (each deflate d
   (`extra`: keys the kind adds to the part). The writer adds the rest: the versions, `state =
   "complete"`, and each part's `bytes` and `sha256`, in path order.
 - **A results writer** (`minimal`, `two-rates`, `changes`, `events`, `numbers`, `types`, `blanks`,
-  `made-of`): `manifest` is what the caller gives (no `format`, `kind`, versions, `state`, `[[part]]`;
-  no `part` or `rows` in a table; no `sha256`, `bytes` or `copied` for a copied source); `sources` the
-  copied sources (`{path, copied, text}`); `tables` each table's columns by id, `t` first, in the
-  column order to write; `events`, `parameters`, `log` the rows. The writer adds the parts
+  `made-of`, `series`): `manifest` is what the caller gives (no `format`, `kind`, versions, `state`,
+  `[[part]]`; no `part` or `rows` in a table; no `sha256`, `bytes` or `copied` for a copied source);
+  `sources` the copied sources (`{path, copied, text}`); `tables` each table's columns by id, `t` first,
+  in the column order to write; `events`, `parameters`, `log` the rows. The writer adds the parts
   (`tables/<id>.csv`, `events.csv`, `parameters.csv`, `log.csv`, the copies), each table's `part` and
   `rows`, and each copied source's `sha256`, `bytes` and `copied`.
-- **A rewrite** (`rewrite`): `source/` and `source.pbr` are a results 1.1 file; `input.json` says
+- **A rewrite** (`rewrite`): `source/` and `source.pbr` are a results 1.2 file; `input.json` says
   what changes (`title`, and `add_view`, one view appended). Every unknown key, part and column comes
   out as it went in.
+- **An edit** (`edit-data`, `edit-whole`, `edit-twice`, `edit-meta`, `undo`, `undo-whole`, `subset`): `source/` and `source.pbr` are the file
+  before, `folder/` and `file.pbr` the file after, every part's bytes compared (the zip's own bytes are not).
+  `input.json` has `writer`, who writes now (`at`, `via`, `by`: the mark's own words, so the bytes don't depend on a
+  clock or a host) and one of:
+  - `edit`: `{ app, app_version, note, summary, ops }`, the ops of [results.md](../results.md) ("Edits"), every
+    double as `{"f64": …}`; `POST edit`'s body (`summary` absent: the writer composes it);
+  - `patch`: `{ app, app_version, title, description, views }`, `PATCH file`'s body;
+  - `undo`: `{ app, app_version, edit }`;
+  - `subset`: `{ app, app_version, from: { path }, signals, range: [from, to], parameters }`: `from.path` is
+    the source's path as the writer knows it, written in the mark with the hash of `source/manifest.toml`.
+
+  The writer writes `version = "1.1"`, the mark, the `edits/` parts and every part and key it doesn't touch as it
+  came (container.md 5.1, 5.7). A library alone and the service must give the same bytes.
 
 ## The cases
 
@@ -125,6 +147,7 @@ reader and pass `unzip -t`; the zip's own bytes are not compared (each deflate d
 | `read/container/symlink` | refuses: `link` |
 | `read/container/not-first` | refuses: `not-container` (the manifest isn't the first entry) |
 | `read/container/method` | refuses: `method` (bzip2) |
+| `read/container/toml-1-1` | refuses: `not-container` (`created` without seconds: TOML 1.1, and a manifest is TOML 1.0) |
 | `read/container/not-listed` | reads it; a part the manifest doesn't list is kept and flagged |
 | `read/container/bad-hash` | reads it; the table's hash is flagged |
 | `read/container/writing` | a `writing` folder, its last line cut short: read up to the last whole line |
@@ -146,8 +169,46 @@ reader and pass `unzip -t`; the zip's own bytes are not compared (each deflate d
 | `read/results/blanks` | a signal that starts late: missing only before its first sample |
 | `read/results/made-of` | sources (a flow, a station's text files, its module not copied), components, seeds (one past i64), the environment, `parameters.csv`, `log.csv`, two views, a title and a multi-line description, an extension |
 | `read/results/crashed` | the folder form, `writing`, `running`, a last row cut short |
-| `read/results/newer-minor` | results 1.1: an unknown key, part, table kind, column and signal type, an extension: read, kept, counted |
-| `write/*` | as above; `rewrite` keeps every unknown key and part of a 1.1 file |
+| `read/results/series` | results 1.1: a held series with per-signal events (`events.csv`'s `signal` column, plus a run-wide event), a vector with `labels`, and a signal with `start_date` |
+| `read/results/newer-minor` | results 1.2: an unknown key, part, table kind, column and signal type, an extension: read, kept, counted |
+| `read/container/edited` | container 1.1: a data mark and a meta mark, in force, the undo part and its fragment: shows as Edited |
+| `read/container/undone` | the edit and its undo: the first mark is not in force, the undo can be undone (a redo), not Edited, the table's hash is the original's |
+| `write/*` | as above; `series` writes results 1.1; `rewrite` keeps every unknown key and part of a 1.2 file |
+| `write/edit-data` | `set`, `clear` and `delete_rows` on one table (5 of its 12 cells, so the replaced values are kept); the mark, its spans, `edits/1.ndjson` and the manifest fragment |
+| `write/edit-whole` | an edit that replaces 7 of 12 cells: more than half, so the table is kept whole, the first time, in `edits/1/tables/main.csv` |
+| `write/edit-twice` | a second large edit of that table (11 of 12 cells): no second copy, `edits/2.ndjson` keeps the replaced values only, with compact row lists |
+| `write/undo-whole` | the undo of `write/edit-whole`: the table back to its original, its redo kept as `cells` records of the cells that differ, no whole copy |
+| `write/edit-meta` | a description and a view set; merged into the meta mark before it (same app, same person), its fragment gaining the new keys |
+| `write/undo` | the undo of `write/edit-data`: the table back to its original bytes, its own mark and `edits/2.ndjson`, the redo |
+| `write/subset` | a subset of an edited file: one signal, a time range, no parameters; a new `created`, the marks kept without their `undo`, no `edits/` |
+| `api/*` | the API cases (below) |
+
+## The API cases
+
+`api/<case>/case.json`, valid against [api/case.schema.json](api/case.schema.json): a root, and steps of one request
+and the answer it must get ([api.md](../api.md)). A harness (the service's tests, a library alone, the kit's client
+against a fake service built from the same cases) runs the steps in order, on a fresh root:
+
+- `root.files`: the files in the root, by their path: a string is a fixture of this folder (a `.pbr`, or any file),
+  `{ "text": … }` a file of that text; `write` says whether the root may be written (default no). `service` names
+  the `via` and `by` the service writes in marks, and a step's `clock` the time it takes as now.
+- `request`: `method`, `path` (the route after `/pbr/0/`; `{id}` is the `id` of the last answer that had one),
+  `query`, `headers` (`null`: the header is left out; a write without `Paperboat-Pbr` is refused), and its body:
+  `body` JSON, `text`, or `file` (a fixture's bytes).
+- `response`: the `status`; `headers` the answer must have (those named only); and one body: `json` (equal after
+  parsing, numbers by value, any key order; the string `"@any"` matches any value, and as the whole `json` any body),
+  `text`, `base64` (the exact bytes: columns frames), `file` (byte for byte the bytes of that fixture file: this is
+  how a case holds the service to the write fixtures) or `registry` (`kinds`: `{ "kinds": [every file of
+  [../kinds/](../kinds/) as JSON] }`, `results`: that kind's file as JSON).
+
+| Case | What it holds |
+| --- | --- |
+| `hello`, `head`, `manifest`, `check`, `state`, `state-stale` | open and inspect: heads, the manifest and its ETag, parts, the check (a wrong hash, an edited file's note), the stale rule |
+| `results` | signals, exact rows as CSV and as columns frames, `thin`, `at` |
+| `edits` | the marks of an edited and undone file, newest first, with what is in force and what can be undone |
+| `edit-data`, `edit-whole`, `edit-twice`, `undo`, `patch`, `subset`, `write-live` | the service writes what the write fixtures say, byte for byte: edit, edit keeping the table whole, a second large edit keeping values only, undo and its conflict, a merged meta mark, a subset, a file written while it is made |
+| `errors`, `read-only` | every error code and status of api.md 1.4 that a case can reach |
+| `find`, `kinds` | find in a folder; the kinds registry |
 
 ## A copy in another repository: PIN
 

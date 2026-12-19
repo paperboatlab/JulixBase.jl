@@ -1,0 +1,106 @@
+{
+  "about": "The primary source changed since: stale. Missing source: missing. No source: none.",
+  "root": {
+    "files": {
+      "runs/made-of.pbr": "read/results/made-of/file.pbr",
+      "flows/motor-control.psf": {
+        "text": "changed\n"
+      },
+      "runs/minimal.pbr": "read/results/minimal/file.pbr"
+    }
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "state",
+        "query": {
+          "path": "runs/made-of.pbr"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "state": "complete",
+          "stale": "stale",
+          "source": {
+            "path": "flows/motor-control.psf",
+            "role": "flow"
+          },
+          "edited": false,
+          "newer": {
+            "fields": 0
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "state",
+        "query": {
+          "path": "runs/minimal.pbr"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "state": "complete",
+          "stale": "none",
+          "edited": false,
+          "newer": {
+            "fields": 0
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "sources",
+        "query": {
+          "path": "runs/made-of.pbr"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "sources": [
+            {
+              "path": "flows/motor-control.psf",
+              "role": "flow",
+              "sha256": "085427b9733c86cfe319751c20a2d00aff4a6dce91f7c1b730b6b1f7a7235b6b",
+              "bytes": 77,
+              "copied": "sources/flows/motor-control.psf",
+              "state": "stale"
+            },
+            {
+              "path": "stations/motor-msd.pst",
+              "role": "station",
+              "sha256": "b9e6c5bf2790244bad506793c53588fd32409fa0d05b91ed63756ff734f1729d",
+              "bytes": 2481920,
+              "copied": null,
+              "state": "missing"
+            },
+            {
+              "path": "stations/motor-msd.pst/station.toml",
+              "role": "station",
+              "sha256": "dee714f54ef6ef5436243d220163ef482ee6bb9e1b36bc843e5661c33e7347d0",
+              "bytes": 53,
+              "copied": "sources/stations/motor-msd/station.toml",
+              "state": "missing"
+            },
+            {
+              "path": "stations/motor-msd.pst/main.cpp",
+              "role": "station",
+              "sha256": "33f7c916f829b48de4fc0c81579585f4d27d6b04a50b92551beb7463749e5a33",
+              "bytes": 40,
+              "copied": "sources/stations/motor-msd/main.cpp",
+              "state": "missing"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

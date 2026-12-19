@@ -1,0 +1,43 @@
+{
+  "about": "The kinds registry: kinds/results.toml as JSON.",
+  "root": {
+    "files": {}
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "kinds"
+      },
+      "response": {
+        "status": 200,
+        "registry": "kinds"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "kinds/results"
+      },
+      "response": {
+        "status": 200,
+        "registry": "results"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "kinds/sketch"
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "error": {
+            "code": "missing",
+            "message": "@any"
+          }
+        }
+      }
+    }
+  ]
+}

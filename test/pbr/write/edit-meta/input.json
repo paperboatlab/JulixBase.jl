@@ -1,0 +1,31 @@
+{
+  "writer": {
+    "at": {
+      "datetime": "2026-12-14T15:20:41Z"
+    },
+    "via": "paperboatd 0.9.0",
+    "by": "cyyth@selkie"
+  },
+  "patch": {
+    "app": "articula",
+    "app_version": "0.9.0",
+    "description": "Pole-placed gain",
+    "views": [
+      {
+        "name": "Position",
+        "mode": "time",
+        "signals": [
+          "x"
+        ],
+        "x": [
+          {
+            "f64": "0000000000000000"
+          },
+          {
+            "f64": "4000000000000000"
+          }
+        ]
+      }
+    ]
+  }
+}

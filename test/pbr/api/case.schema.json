@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/paperboatlab/paperboat/blob/main/docs/pbr/conformance/api/case.schema.json",
+  "title": "A case of the pbr API's conformance fixtures, conformance/api/<case>/case.json",
+  "description": "docs/pbr/conformance/README.md says how a harness runs one. A string \"@any\" in an expected JSON matches any value.",
+  "type": "object",
+  "required": ["about", "root", "steps"],
+  "additionalProperties": false,
+  "properties": {
+    "about": { "type": "string", "minLength": 1 },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "via": { "type": "string" }, "by": { "type": "string" } }
+    },
+    "root": {
+      "type": "object",
+      "required": ["files"],
+      "additionalProperties": false,
+      "properties": {
+        "write": { "type": "boolean" },
+        "files": {
+          "type": "object",
+          "additionalProperties": {
+            "oneOf": [
+              { "type": "string", "minLength": 1 },
+              { "type": "object", "required": ["text"], "additionalProperties": false, "properties": { "text": { "type": "string" } } }
+            ]
+          }
+        }
+      }
+    },
+    "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/step" } }
+  },
+  "$defs": {
+    "step": {
+      "type": "object",
+      "required": ["request", "response"],
+      "additionalProperties": false,
+      "properties": {
+        "clock": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+        "request": {
+          "type": "object",
+          "required": ["method", "path"],
+          "additionalProperties": false,
+          "properties": {
+            "method": { "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"] },
+            "path": { "type": "string", "pattern": "^[a-z{}][a-z/{}-]*$" },
+            "query": { "type": "object", "additionalProperties": { "type": "string" } },
+            "headers": { "type": "object", "additionalProperties": { "type": ["string", "null"] } },
+            "body": {},
+            "text": { "type": "string" },
+            "file": { "type": "string", "minLength": 1 }
+          },
+          "not": { "anyOf": [{ "required": ["body", "text"] }, { "required": ["body", "file"] }, { "required": ["text", "file"] }] }
+        },
+        "response": {
+          "type": "object",
+          "required": ["status"],
+          "additionalProperties": false,
+          "properties": {
+            "status": { "type": "integer", "minimum": 200, "maximum": 599 },
+            "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+            "json": {},
+            "text": { "type": "string" },
+            "base64": { "type": "string" },
+            "file": { "type": "string", "minLength": 1 },
+            "registry": { "enum": ["kinds", "results"] }
+          },
+          "not": {
+            "anyOf": [
+              { "required": ["json", "text"] }, { "required": ["json", "base64"] }, { "required": ["json", "file"] },
+              { "required": ["text", "base64"] }, { "required": ["text", "file"] }, { "required": ["base64", "file"] },
+              { "required": ["registry", "json"] }, { "required": ["registry", "text"] }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

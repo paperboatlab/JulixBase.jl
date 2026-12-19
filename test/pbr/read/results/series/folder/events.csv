@@ -1,0 +1,5 @@
+t,kind,name,value,note,signal
+1,mode,step,high,command step,u
+1.5,crossing,peak,,above limit,temp
+2.5,when,settle,,,u
+3,stop,stop,,stop time reached,

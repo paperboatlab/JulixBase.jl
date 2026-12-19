@@ -1,0 +1,28 @@
+{
+  "writer": {
+    "at": {
+      "datetime": "2026-12-14T15:31:05Z"
+    },
+    "via": "paperboatd 0.9.0",
+    "by": "cyyth@selkie"
+  },
+  "subset": {
+    "app": "articula",
+    "app_version": "0.9.0",
+    "from": {
+      "path": "runs/motor-step.pbr"
+    },
+    "signals": [
+      "x"
+    ],
+    "range": [
+      {
+        "f64": "3fe0000000000000"
+      },
+      {
+        "f64": "4000000000000000"
+      }
+    ],
+    "parameters": false
+  }
+}

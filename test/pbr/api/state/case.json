@@ -1,0 +1,53 @@
+{
+  "about": "The stale rule: the primary source's hash, computed where the source is.",
+  "root": {
+    "files": {
+      "runs/made-of.pbr": "read/results/made-of/file.pbr",
+      "flows/motor-control.psf": "read/results/made-of/folder/sources/flows/motor-control.psf"
+    }
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "state",
+        "query": {
+          "path": "runs/made-of.pbr"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "state": "complete",
+          "stale": "current",
+          "source": {
+            "path": "flows/motor-control.psf",
+            "role": "flow"
+          },
+          "edited": false,
+          "newer": {
+            "fields": 0
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "state",
+        "query": {
+          "path": "runs/minimal.pbr"
+        }
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "error": {
+            "code": "missing",
+            "message": "@any"
+          }
+        }
+      }
+    }
+  ]
+}
