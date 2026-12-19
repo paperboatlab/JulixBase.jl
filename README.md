@@ -1,3 +1,6 @@
+> [!NOTE]
+> Versions before 1.0.0 are pre-release software and may change.
+
 # JulixBase.jl
 
 The Julia session layer of Julix for [Paperboat](https://github.com/paperboatlab/paperboat). It records
