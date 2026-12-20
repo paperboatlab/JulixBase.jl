@@ -69,6 +69,7 @@ include("series_pbr.jl")
 include("results_station.jl")
 include("series.jl")
 include("series_ops.jl")
+include("series_adapters.jl")
 
 @testset "Aqua" begin
     Aqua.test_all(JulixBase; persistent_tasks = false)

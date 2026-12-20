@@ -2,7 +2,7 @@
 # one of them in an axis of yours.
 module JulixBaseJulixPlotExt
 
-using JulixBase: JulixBase, SystemRun, FlowRun
+using JulixBase: JulixBase, SystemRun, FlowRun, Series, _series_channels
 using JulixPlot: JulixPlot, Figure, Axis
 
 label(r::SystemRun, name) = (u = get(r.system.units, name, ""); isempty(u) ? name : "$name [$u]")
@@ -36,6 +36,40 @@ function JulixPlot.lines(r::Union{SystemRun, FlowRun}; names = numeric(r), kwarg
         ax = Axis(fig[i, 1]; ylabel = label(r, name), xlabel = i == length(names) ? "t [s]" : "", title)
         JulixPlot.lines!(ax, r, name; kwargs...)
     end
+    fig
+end
+
+function series_ylabel(s::Series)
+    name = isempty(s.name) ? "value" : s.name
+    (s.unit === nothing || isempty(s.unit)) ? name : "$name ($(s.unit))"
+end
+
+function JulixPlot.lines!(ax::Axis, s::Series; kwargs...)
+    names, columns = _series_channels(s)
+    if ndims(s.value) == 1 && s.labels === nothing && !isempty(s.name)
+        names = (s.name,)
+    end
+    plots = map(zip(names, columns)) do (name, column)
+        if s.interpolation === :hold
+            JulixPlot.stairs!(ax, s.t, column; label = name, kwargs..., step = :post)
+        elseif s.interpolation === :none
+            JulixPlot.scatter!(ax, s.t, column; label = name, kwargs...)
+        else
+            JulixPlot.lines!(ax, s.t, column; label = name, kwargs...)
+        end
+    end
+    for event in s.events
+        JulixPlot.vlines!(ax, [event.t]; ymax = 0.08, label = event.name)
+    end
+    JulixPlot.is_empty_text(ax.xlabel[]) && (ax.xlabel = "t [s]")
+    JulixPlot.is_empty_text(ax.ylabel[]) && (ax.ylabel = series_ylabel(s))
+    ndims(s.value) == 1 ? only(plots) : plots
+end
+
+function JulixPlot.lines(s::Series; figure = (;), axis = (;), kwargs...)
+    fig = Figure(; figure...)
+    ax = Axis(fig[1, 1]; axis...)
+    JulixPlot.lines!(ax, s; kwargs...)
     fig
 end
 
