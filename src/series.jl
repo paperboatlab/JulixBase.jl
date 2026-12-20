@@ -316,13 +316,7 @@ function _series_from_table(table; t = :t, value = nothing, name = nothing, unit
 
     other = Symbol[c for c in colnames if c != t_sym]
     isempty(other) && throw(ArgumentError("table has no value columns besides $(repr(t_sym))"))
-    if length(other) == 1
-        v_sym = only(other)
-        vals = collect(Tables.getcolumn(cols, v_sym))
-        s_name = name === nothing ? (v_sym === :value ? "" : String(v_sym)) : String(name)
-        return Series(ts, vals; name = s_name, unit, interpolation, events, start, labels, dt, description)
-    end
-
+    # A single indexed column still carries the sample shape, e.g. u[1] or R[1,1].
     other_names = String[String(c) for c in other]
     col_vecs = [collect(Tables.getcolumn(cols, c)) for c in other]
     parsed = _parse_indexed_columns(other_names)
@@ -336,6 +330,10 @@ function _series_from_table(table; t = :t, value = nothing, name = nothing, unit
             return Series(ts, _combine_columns_3d(col_vecs, shape[1], shape[2]); name = s_name, unit,
                           interpolation, events, start, labels, dt, description)
         end
+    elseif length(other) == 1
+        v_sym = only(other)
+        s_name = name === nothing ? (v_sym === :value ? "" : String(v_sym)) : String(name)
+        return Series(ts, only(col_vecs); name = s_name, unit, interpolation, events, start, labels, dt, description)
     end
     mat = _combine_columns(col_vecs)
     s_labels = labels === nothing ? other_names : labels
