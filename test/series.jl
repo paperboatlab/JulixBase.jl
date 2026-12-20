@@ -3,6 +3,48 @@
 
 using Dates: Date, DateTime
 
+@testset "Series knot bits, signed zeros and repeat boundaries" begin
+    payload = reinterpret(Float64, 0x7ff8000000000123)
+    for (sample, neighbor) in ((-0.0, 2.0), (-1e308, 1e308), (2.0, NaN), (2.0, Inf), (payload, Inf))
+        s = Series([0, 1, 2], [1.0, sample, neighbor])
+        for q in (1, 3, -1)
+            @test reinterpret(UInt64, s(q; before = :repeat, after = :repeat)) == reinterpret(UInt64, sample)
+        end
+    end
+    for interp in (:linear, :hold, :none), z in (-0.0, 0.0)
+        single = Series([-1, z, 1], [1.0, 2.0, 3.0]; interpolation = interp)
+        event = Series([-1, z, -z, 1], [1.0, 2.0, 4.0, 8.0]; interpolation = interp)
+        start = Series([z, z, 1], [1.0, 2.0, 3.0]; interpolation = interp)
+        @test single(-z) === 2.0
+        @test event(-z) === 4.0
+        @test event(2; after = :repeat) === 4.0
+        @test start(-z) === 2.0
+        @test start(-1; before = :repeat) === 2.0
+        @test start(2; after = :repeat) === 2.0
+        if interp !== :none
+            @test start(prevfloat(z)) === 1.0
+            @test event(prevfloat(z)) === (interp === :hold ? 1.0 : 2.0)
+            @test event(nextfloat(z)) === 4.0
+        end
+    end
+
+    h = 0x1p1023
+    for (a, b, q, knot, expected) in ((-h, -h/4, h, -h/2, 2/3), (h, 1.75h, -h, 1.25h, 1/3))
+        @test Series([a, b], [0, 1])(q; before = :repeat, after = :repeat) === expected
+        held = Series([a, knot, knot, b], [0, 1, 2, 3]; interpolation = :hold)
+        @test held(prevfloat(q); before = :repeat, after = :repeat) == 0
+        @test held(q; before = :repeat, after = :repeat) == 2
+        @test held(nextfloat(q); before = :repeat, after = :repeat) == 2
+        @test Series([a, b], [0, 1]; interpolation = :hold)(q; before = :repeat, after = :repeat) == 0
+    end
+    wide = Series([-h, h], [0, 1])
+    @test wide(0) === 0.5
+    @test wide(1.5h; after = :repeat) === 0.25
+    @test wide(-1.5h; before = :repeat) === 0.75
+    @test Series([-h, -h/2], [0, 1])(h; after = :repeat) === 0.0
+    @test Series([h, 1.5h], [0, 1])(-h; before = :repeat) === 0.0
+end
+
 @testset "Event" begin
     e1 = Event(1.0, "step")
     @test e1.t === 1.0 && e1.name == "step"
@@ -252,10 +294,10 @@ end
 
     # Bit-for-bit agreement with simplicial's table_at formula
     function ref_table_at(ts, vs, interp, t)
-        !(t > ts[1]) && return vs[1]
+        (isnan(t) || t < ts[1]) && return vs[1]
         t >= ts[end] && return vs[end]
-        k = searchsortedlast(ts, t)
-        interp === :hold && return vs[k]
+        k = searchsortedlast(ts, t; lt = <)
+        (interp === :hold || t == ts[k]) && return vs[k]
         vs[k] + (t - ts[k]) * (vs[k + 1] - vs[k]) / (ts[k + 1] - ts[k])
     end
     ts_bit = [0.0, 0.1, 0.3, 0.3, 0.7, 1.0]
