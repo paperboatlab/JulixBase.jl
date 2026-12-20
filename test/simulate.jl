@@ -74,7 +74,7 @@ end
     @test Tables.istable(r)
     @test collect(Tables.columnnames(Tables.columns(r))) == Symbol.(["t"; tank.outputs])
     # y is g at each step, the level holding toward 0.7
-    @test r["y"] ≈ r.y[:, 2]
+    @test r["y"] isa Series && r["y"].value ≈ r.y[:, 2]
     @test r.y[1, 1] == 0.2 && 0.2 < r.y[end, 1] < 0.7
     # the same as a table of one row, as a vector, and as the flow of a Number into the tank (simplicial's module test)
     @test simulate(tank; u = [0.7], duration = 1, dt = 0.01).y == r.y

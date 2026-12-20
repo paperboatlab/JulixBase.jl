@@ -14,8 +14,9 @@ abstract type StationResult end
 
 """
 A run of a station's system (`simulate(st; u, …)`): a table (Tables.jl) whose columns are `t` and the system's
-outputs, one row a major step. `r.t`, `r[name]` (an output's values), `r.y` (a matrix, a row a step); `r.settings`
-the run's settings as given, `r.started` and `r.finished` (UTC). `save_results(path, r)` writes it as a results file.
+outputs, one row a major step. `r.t`, `r[name]` (a [`Series`](@ref) of one output), `r.y` (a matrix, a row a step);
+`r.settings` the run's settings as given, `r.started` and `r.finished` (UTC). `save_results(path, r)` writes it as a
+results file.
 """
 struct SystemRun <: StationResult
     system::StationSystem
@@ -64,19 +65,14 @@ struct FlowRun <: StationResult
     finished::DateTime
 end
 
-"""A flow run's series: a table with columns `t` and `value`."""
-struct Series
-    name::String
-    t::Vector{Float64}
-    value::Vector  # Float64 for numbers; vectors or text otherwise
-end
-
 series_name(node, port) = isempty(port) ? node : "$node.$port"
 
 function Base.getindex(r::SystemRun, name::AbstractString)
     j = findfirst(==(name), r.system.outputs)
     j === nothing && throw(KeyError(name))
-    r.y[:, j]
+    unit = get(r.system.units, name, nothing)
+    unit = (unit !== nothing && isempty(unit)) ? nothing : unit
+    Series(r.t, r.y[:, j]; name = String(name), unit)
 end
 Base.keys(r::SystemRun) = ["t"; r.system.outputs]
 Base.keys(r::FlowRun) = sort!(collect(keys(r.series)))
@@ -88,8 +84,26 @@ function Base.getindex(r::FlowRun, name::AbstractString)
         name = only(found)
         idx = r.series[name]
     end
+    ts = Float64[r.records[i].t for i in idx]
     vals = [r.records[i].value for i in idx]
-    Series(name, [r.records[i].t for i in idx], all(v -> v isa Float64, vals) ? Vector{Float64}(vals) : vals)
+    data = if isempty(vals)
+        Float64[]
+    elseif all(v -> v isa Float64, vals)
+        Float64[v for v in vals]
+    elseif all(v -> v isa Vector{Float64}, vals) && length(unique(length.(vals))) == 1
+        m = length(first(vals))
+        mat = Matrix{Float64}(undef, length(vals), m)
+        for (row, v) in enumerate(vals), col in 1:m
+            mat[row, col] = v[col]
+        end
+        mat
+    elseif all(v -> v isa String, vals)
+        String[v for v in vals]
+    else
+        String[v isa String ? v : JSON3.write(v) for v in vals]
+    end
+    interp = data isa Vector{String} ? :hold : :linear
+    Series(ts, data; name = String(name), interpolation = interp)
 end
 
 guarantee_note(r::StationResult) = r.guaranteed ? "" : ", not guaranteed (a Julia callback fed its inputs)"
@@ -98,16 +112,12 @@ Base.show(io::IO, r::SystemRun) =
           guarantee_note(r), ")")
 Base.show(io::IO, r::FlowRun) =
     print(io, "FlowRun(", r.flow, ": ", length(r.records), " samples in ", length(r.series), " series", guarantee_note(r), ")")
-Base.show(io::IO, s::Series) = print(io, "Series(", s.name, ": ", length(s.t), " samples)")
 
-# Tables.jl: a system run is a table of t and its outputs; a series a table of t and value
+# Tables.jl: a system run is a table of t and its outputs
 Tables.istable(::Type{SystemRun}) = true
 Tables.columnaccess(::Type{SystemRun}) = true
 Tables.columns(r::SystemRun) =
     NamedTuple{Tuple(Symbol.(["t"; r.system.outputs]))}(Tuple([[r.t]; [r.y[:, j] for j in axes(r.y, 2)]]))
-Tables.istable(::Type{Series}) = true
-Tables.columnaccess(::Type{Series}) = true
-Tables.columns(s::Series) = (t = s.t, value = s.value)
 
 function run_settings(; duration = nothing, dt = nothing, solver = nothing, rtol = nothing, atol = nothing,
                       max_step = nothing, base = Dict{String, Any}())

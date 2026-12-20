@@ -150,7 +150,7 @@ end
     v = load_results(joinpath(FIXTURES, "read", "results", "types", "file.pbr"))
     for (id, s) in v.signals
         haskey(s, "shape") || continue
-        @test size(v[id].value) == (length(v[id].t), prod(s["shape"]))
+        @test size(v[id].value) == (length(v[id].t), s["shape"]...)
     end
     c = read_pbr(joinpath(FIXTURES, "read", "container", "binary-part", "file.pbr"))
     @test c.opens == :container && c.kind == "screenshot" && c.parts["light.webp"].type == "image/webp"
@@ -254,7 +254,7 @@ end
 
 @testset "pbr: save_results of a table, read back" begin
     mktempdir() do tmp
-        t = [0.0, 0.1, 0.2, 1e-7]
+        t = [0.0, 1e-7, 0.1, 0.2]
         table = (t = t, x = [1.0, -0.0, NaN, 1e21], n = [1, 2, typemax(Int64), -3], on = [true, false, true, true],
                  label = ["a,b", "", "say \"hi\"", " lead"], late = [missing, missing, 2.5, 3.0])
         path = joinpath(tmp, "run.pbr")
@@ -274,7 +274,7 @@ end
         @test Tables.columntable(r["x"]).value === x.value
         @test Tables.columnnames(Tables.columns(r)) == (:t, :x, :n, :on, :label, :late)
         @test occursin("1e-7", String(read_part(read_pbr(path), "tables/main.csv")))
-        @test occursin("Series(x: 4 samples, m)", sprint(show, x))
+        @test sprint(show, x) == "Series(x: 4 samples, m, linear, 0–0.2 s)"
 
         # several tables, the folder form, t moved first; then a title changed in place, the rest kept
         folder = joinpath(tmp, "two.pbr")

@@ -8,10 +8,11 @@ using JulixPlot: JulixPlot, Figure, Axis
 label(r::SystemRun, name) = (u = get(r.system.units, name, ""); isempty(u) ? name : "$name [$u]")
 label(::FlowRun, name) = name
 
-values_of(r::SystemRun, name) = (r.t, r[name])
+values_of(r::SystemRun, name) = (s = r[name]; (s.t, Vector{Float64}(s.value)))
 function values_of(r::FlowRun, name)
     s = r[name]
-    all(v -> v isa Real, s.value) || throw(ArgumentError("$name isn't a series of numbers: plot its components"))
+    (s.value isa AbstractVector && all(v -> v isa Real, s.value)) ||
+        throw(ArgumentError("$name isn't a series of numbers: plot its components"))
     (s.t, Vector{Float64}(s.value))
 end
 
@@ -20,7 +21,7 @@ JulixPlot.lines!(ax::JulixPlot.AbstractAxis, r::Union{SystemRun, FlowRun}, name:
     JulixPlot.lines!(ax, values_of(r, name)...; label = label(r, name), kwargs...)
 
 numeric(r::SystemRun) = r.system.outputs
-numeric(r::FlowRun) = [k for k in keys(r) if all(v -> v isa Real, r[k].value)]
+numeric(r::FlowRun) = [k for k in keys(r) if (v = r[k].value; v isa AbstractVector && all(x -> x isa Real, v))]
 
 """
     lines(r; names) -> Figure
