@@ -147,6 +147,34 @@ end
     end
 end
 
+@testset "the declared station ABI must match the module" begin
+    Z = JulixBase.ZipArchives
+    tank = JulixBase.read_pst(station_path("Tank"))
+    @test JulixBase.load_station(station_path("Tank")).abi == tank.abi
+    mktempdir() do dir
+        # Change only the declaration, keeping the packaged module and its hashes intact.
+        zip = Z.ZipReader(tank.bytes)
+        meta = copy(tank.meta)
+        for abi in (1, 2, 3, 99)
+            abi == tank.abi && continue
+            meta[:module][:abi] = abi
+            path = joinpath(dir, "tank-$abi.pst")
+            Z.ZipWriter(path) do w
+                Z.zip_writefile(w, "PACKAGE.json", codeunits(JSON3.write(meta)))
+                for name in Z.zip_names(zip)
+                    name == "PACKAGE.json" || Z.zip_writefile(w, name, Z.zip_readentry(zip, name))
+                end
+            end
+            if abi == 99
+                @test_throws StationError JulixBase.read_pst(path)
+            else
+                @test JulixBase.read_pst(path).abi == abi
+            end
+            @test_throws StationError JulixBase.load_station(path)
+        end
+    end
+end
+
 @testset "a linear station (the test tank)" begin
     st = Station(station_path("Tank"); p = (x0 = 0.2, tau = 1, d = 0.5))
     @test st isa StationSystem
