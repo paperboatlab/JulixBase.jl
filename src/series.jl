@@ -465,33 +465,46 @@ end
 
 # ---- callable evaluation s(t) ----
 
-function _interp_elem(a, b, delta::Float64, dt_seg::Float64)
-    (a === missing || b === missing) && return missing
-    (a isa AbstractString || b isa AbstractString) &&
-        throw(ArgumentError("linear interpolation is not supported for String series; use interpolation = :hold or :none"))
-    Float64(a) + delta * (Float64(b) - Float64(a)) / dt_seg
+# Only used if the usual floating-point calculation overflows. Divide
+# in units of the least subnormal and round once, even after cancellation.
+@noinline function _large_linear(a, b, y0, y1, t)
+    left, right, query = Rational{BigInt}(a), Rational{BigInt}(b), Rational{BigInt}(t)
+    value = ((query - left) * Rational{BigInt}(y1) - (query - right) * Rational{BigInt}(y0)) / (right - left)
+    n, d = abs(numerator(value)) << 1074, denominator(value)
+    shift = max(0, ndigits(n; base = 2) - ndigits(d; base = 2) - precision(Float64))
+    n >= d << (shift + precision(Float64)) && (shift += 1)
+    significand = div(n, d << shift, RoundNearest)
+    rounded = ldexp(Float64(significand), shift - 1074)
+    value < 0 ? -rounded : rounded
 end
 
-_interp_sample(v::AbstractVector, i1::Int, i2::Int, delta::Float64, dt_seg::Float64) =
-    _interp_elem(v[i1], v[i2], delta, dt_seg)
-_interp_sample(v::AbstractMatrix, i1::Int, i2::Int, delta::Float64, dt_seg::Float64) =
-    [_interp_elem(v[i1, j], v[i2, j], delta, dt_seg) for j in axes(v, 2)]
-_interp_sample(v::AbstractArray{<:Any, 3}, i1::Int, i2::Int, delta::Float64, dt_seg::Float64) =
-    [_interp_elem(v[i1, r, c], v[i2, r, c], delta, dt_seg) for r in axes(v, 2), c in axes(v, 3)]
-
-function _extrap_after_elem(a, b, delta_from_b::Float64, dt_seg::Float64)
-    (a === missing || b === missing) && return missing
-    (a isa AbstractString || b isa AbstractString) &&
-        throw(ArgumentError("linear extrapolation is not supported for String series; use interpolation = :hold or :none"))
-    Float64(b) + delta_from_b * (Float64(b) - Float64(a)) / dt_seg
+function _interp_elem(x, y, a::Float64, b::Float64, t::Float64)
+    (x === missing || y === missing) && return missing
+    if x isa AbstractString || y isa AbstractString
+        op = t > b ? "extrapolation" : "interpolation"
+        throw(ArgumentError("linear $op is not supported for String series; use interpolation = :hold or :none"))
+    end
+    y0, y1 = Float64(x), Float64(y)
+    span = b - a
+    after = t > b
+    result = (after ? y1 : y0) + (t - (after ? b : a)) * (y1 - y0) / span
+    isfinite(result) && isfinite(span) && return result
+    if isfinite(a) && isfinite(b) && isfinite(t)
+        isfinite(y0) && isfinite(y1) && return _large_linear(a, b, y0, y1, t)
+        if isinf(span) && a < t < b
+            fraction = (t / 2 - a / 2) / (b / 2 - a / 2)
+            return y0 + fraction * (y1 - y0)
+        end
+    end
+    result
 end
 
-_extrap_after_sample(v::AbstractVector, i1::Int, i2::Int, delta::Float64, dt_seg::Float64) =
-    _extrap_after_elem(v[i1], v[i2], delta, dt_seg)
-_extrap_after_sample(v::AbstractMatrix, i1::Int, i2::Int, delta::Float64, dt_seg::Float64) =
-    [_extrap_after_elem(v[i1, j], v[i2, j], delta, dt_seg) for j in axes(v, 2)]
-_extrap_after_sample(v::AbstractArray{<:Any, 3}, i1::Int, i2::Int, delta::Float64, dt_seg::Float64) =
-    [_extrap_after_elem(v[i1, r, c], v[i2, r, c], delta, dt_seg) for r in axes(v, 2), c in axes(v, 3)]
+_interp_sample(v::AbstractVector, i::Int, a, b, t) =
+    _interp_elem(v[i], v[i + 1], a, b, t)
+_interp_sample(v::AbstractMatrix, i::Int, a, b, t) =
+    [_interp_elem(v[i, j], v[i + 1, j], a, b, t) for j in axes(v, 2)]
+_interp_sample(v::AbstractArray{<:Any, 3}, i::Int, a, b, t) =
+    [_interp_elem(v[i, r, c], v[i + 1, r, c], a, b, t) for r in axes(v, 2), c in axes(v, 3)]
 
 function _as_linear_elem(x)
     x === missing && return missing
@@ -522,11 +535,12 @@ end
 
 function _wrap_time(tf::Float64, t_first::Float64, t_last::Float64)
     isfinite(tf) || throw(ArgumentError("cannot wrap non-finite time $tf with :repeat"))
+    isfinite(t_first) && isfinite(t_last) || throw(ArgumentError("repeat requires finite time endpoints"))
     span = t_last - t_first
     offset = tf - t_first
     # Keep ordinary rounding. For overflowing differences, reduce the exact
     # dyadic times before rounding back to a sample time.
-    w = if (isinf(offset) || isinf(span)) && isfinite(t_first) && isfinite(t_last)
+    w = if isinf(offset) || isinf(span)
         a = Rational{BigInt}(t_first)
         wrapped = a + mod(Rational{BigInt}(tf) - a, Rational{BigInt}(t_last) - a)
         # Round the integer significand once. Converting a large rational via
@@ -599,7 +613,7 @@ function (s::Series)(t::Real; before::Symbol = :hold, after::Symbol = :hold)
             return _zero_sample(s.value, is_linear)
         elseif before === :extrapolate
             if is_linear && n >= 2 && ts[2] > ts[1]
-                return _interp_sample(s.value, 1, 2, tf - ts[1], ts[2] - ts[1])
+                return _interp_sample(s.value, 1, ts[1], ts[2], tf)
             end
             return is_linear ? _as_linear_sample(s.value, 1) : _sample_at(s.value, 1)
         else  # :repeat
@@ -613,7 +627,7 @@ function (s::Series)(t::Real; before::Symbol = :hold, after::Symbol = :hold)
             return _zero_sample(s.value, is_linear)
         elseif after === :extrapolate
             if is_linear && n >= 2 && ts[n] > ts[n - 1]
-                return _extrap_after_sample(s.value, n - 1, n, tf - ts[n], ts[n] - ts[n - 1])
+                return _interp_sample(s.value, n - 1, ts[n - 1], ts[n], tf)
             end
             return is_linear ? _as_linear_sample(s.value, n) : _sample_at(s.value, n)
         else  # :repeat
@@ -630,12 +644,7 @@ function (s::Series)(t::Real; before::Symbol = :hold, after::Symbol = :hold)
     if tf == ts[k]
         return _as_linear_sample(s.value, k)
     end
-    dt = ts[k + 1] - ts[k]
-    if isinf(dt) && isfinite(ts[k]) && isfinite(ts[k + 1])
-        fraction = (tf / 2 - ts[k] / 2) / (ts[k + 1] / 2 - ts[k] / 2)
-        return _interp_sample(s.value, k, k + 1, fraction, 1.0)
-    end
-    return _interp_sample(s.value, k, k + 1, tf - ts[k], dt)
+    return _interp_sample(s.value, k, ts[k], ts[k + 1], tf)
 end
 
 # ---- timeinfo, isuniform, show ----

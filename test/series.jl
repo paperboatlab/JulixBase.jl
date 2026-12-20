@@ -51,6 +51,48 @@ using Dates: Date, DateTime
     @test Series([h, 1.5h], [0, 1])(-h; before = :repeat) === 0.0
 end
 
+@testset "Finite linear interpolation and extrapolation across overflowing intermediates" begin
+    h = 0x1p1023
+    tiny = nextfloat(0.0)
+    @test Series([-h, -h/4], [0, 4])(h; after = :repeat) === 8/3
+    @test Series([h, 1.75h], [0, 8])(-h; before = :repeat) === 8/3
+    wide = Series([-h, h], [0, 1])
+    @test wide(1.5h; after = :extrapolate) === 1.25
+    @test wide(-1.5h; before = :extrapolate) === -0.25
+    @test Series([-h, -h/2], [0, 1])(1.5h; after = :extrapolate) === 5.0
+    @test Series([h/2, h], [0, 1])(-1.5h; before = :extrapolate) === -4.0
+    ramp = Series([0, 1], [-h, h])
+    @test ramp(0.5) === 0.0
+    @test ramp(nextfloat(0.5)) === 0x1p971
+    @test ramp(1.25; after = :extrapolate) === 1.5h
+    @test ramp(-0.25; before = :extrapolate) === -1.5h
+    @test ramp(2; after = :extrapolate) === Inf
+    @test Series([-h, h], [-h, h])(tiny) === tiny
+    @test Series([-h, h], [-tiny, 0.0])(0) === -0.0
+    @test Series([0, 2], [-h, -h/2])(6; after = :extrapolate) === h/2
+    @test Series([-h, h], [0.0 1.0; 1.0 3.0])(1.5h; after = :extrapolate) == [1.25, 3.5]
+    matrix = Series([-h, h], reshape([0., 1., -h, h], 2, 1, 2))
+    @test matrix(-1.5h; before = :extrapolate) == [-0.25 -1.5h]
+    @test Series([-h, h], [0., missing])(0) === missing
+    @test Series([-h, h], [0., Inf])(0) === Inf
+    @test isnan(Series([0, 1], [1., NaN])(0.5))
+    @test Series([-h, -h/2, -h/2, -h/4], [0., 4., -0., Inf])(h; after = :repeat) === -0.0
+end
+
+@testset "Only a repeat that wraps needs finite endpoints" begin
+    for interp in (:linear, :hold, :none)
+        left = Series([-Inf, 1.0], [2., 4.]; interpolation = interp)
+        right = Series([0.0, Inf], [2., 4.]; interpolation = interp)
+        @test_throws ArgumentError left(3; after = :repeat)
+        @test_throws ArgumentError right(-1; before = :repeat)
+        @test left(1; after = :repeat) === 4.0
+        @test right(0; before = :repeat) === 2.0
+        @test right(Inf; after = :repeat) === 4.0
+        @test left(-Inf; before = :repeat) === 2.0
+        @test Series([Inf], [2.]; interpolation = interp)(0; before = :repeat) === (interp === :none ? missing : 2.)
+    end
+end
+
 @testset "Event" begin
     e1 = Event(1.0, "step")
     @test e1.t === 1.0 && e1.name == "step"
