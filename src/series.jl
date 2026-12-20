@@ -395,7 +395,6 @@ Base.size(s::Series, d::Integer) = size(s.value, d)
 Base.isempty(s::Series) = isempty(s.t)
 Base.firstindex(::Series) = 1
 Base.lastindex(s::Series) = length(s.t)
-Base.broadcastable(s::Series) = Ref(s)
 
 _slice_value(v::AbstractVector, idx) = v[idx]
 _slice_value(v::AbstractMatrix, idx) = v[idx, :]
@@ -566,8 +565,13 @@ Evaluate `s` at time `t` (seconds) according to `s.interpolation` (`:linear`, `:
 `:extrapolate`, or `:repeat`. Follows the same rule as the station module's `table_at`, including
 equal-time event pairs (left limit approaching the event, right limit at and after it).
 """
-function (s::Series)(t::Real; before::Symbol = :hold, after::Symbol = :hold)
+(s::Series)(t::Real; before::Symbol = :hold, after::Symbol = :hold) =
+    _eval_series(s, t, s.interpolation, before, after)
+
+function _eval_series(s::Series, t::Real, interp::Symbol, before::Symbol, after::Symbol)
     isempty(s.t) && throw(ArgumentError("cannot evaluate an empty Series"))
+    interp in SERIES_INTERPOLATIONS ||
+        throw(ArgumentError("interpolation must be :linear, :hold, or :none, got $(repr(interp))"))
     before in SERIES_EXTRAPOLATIONS ||
         throw(ArgumentError("before must be :hold, :zero, :extrapolate, or :repeat, got $(repr(before))"))
     after in SERIES_EXTRAPOLATIONS ||
@@ -577,7 +581,6 @@ function (s::Series)(t::Real; before::Symbol = :hold, after::Symbol = :hold)
     ts = s.t
     n = length(ts)
     t_first, t_last = ts[1], ts[n]
-    interp = s.interpolation
 
     if interp === :none
         if isnan(tf)
