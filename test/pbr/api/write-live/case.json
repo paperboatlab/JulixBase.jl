@@ -1,0 +1,154 @@
+{
+  "about": "A file written while it is made: start, a table, rows, finish; the same bytes as write/minimal.",
+  "service": {
+    "via": "paperboatd 0.9.0",
+    "by": "cyyth@selkie"
+  },
+  "root": {
+    "write": true,
+    "files": {}
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "write",
+        "headers": {
+          "Paperboat-Pbr": "0"
+        },
+        "body": {
+          "kind": "results",
+          "manifest": {
+            "created": "2026-12-09T14:42:09Z",
+            "origin": {
+              "app": "simplicial",
+              "app_version": "0.4.1",
+              "engine_version": "0.4.1",
+              "paperboat_version": "0.9.2"
+            },
+            "results": {}
+          },
+          "path": "runs/minimal.pbr"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "id": "@any",
+          "path": "runs/minimal.pbr",
+          "root": "@any"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "write/{id}/results/table",
+        "headers": {
+          "Paperboat-Pbr": "0"
+        },
+        "body": {
+          "table": {
+            "id": "main",
+            "kind": "variable"
+          },
+          "signals": [
+            {
+              "id": "x",
+              "table": "main",
+              "name": "Position",
+              "unit": "m",
+              "path": "mass.s"
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": "@any"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "write/{id}/results/rows",
+        "query": {
+          "table": "main"
+        },
+        "headers": {
+          "Content-Type": "text/csv",
+          "Paperboat-Pbr": "0"
+        },
+        "text": "0,1\n0.5,0.5\n1,0.25\n"
+      },
+      "response": {
+        "status": 200,
+        "json": "@any"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "write/{id}/finish",
+        "headers": {
+          "Paperboat-Pbr": "0"
+        },
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "path": "runs/minimal.pbr",
+          "form": "zip",
+          "kind": "results",
+          "label": "Paperboat results",
+          "icon": "file-results",
+          "state": "complete",
+          "created": "2026-12-09T14:42:09Z",
+          "version": "1.0",
+          "kind_version": "1.0",
+          "origin": {
+            "app": "simplicial",
+            "app_version": "0.4.1"
+          },
+          "opens": "@any",
+          "edited": false,
+          "edits": {
+            "marks": 0,
+            "data": 0
+          },
+          "etag": "sha256:dcf4b095651b3757203471fd2906fce405f3f11f4de4327e1ee73049b29037ce",
+          "bytes": "@any"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "manifest",
+        "query": {
+          "path": "runs/minimal.pbr",
+          "as": "toml"
+        }
+      },
+      "response": {
+        "status": 200,
+        "file": "write/minimal/folder/manifest.toml"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "part",
+        "query": {
+          "path": "runs/minimal.pbr",
+          "part": "tables/main.csv"
+        }
+      },
+      "response": {
+        "status": 200,
+        "file": "write/minimal/folder/tables/main.csv"
+      }
+    }
+  ]
+}

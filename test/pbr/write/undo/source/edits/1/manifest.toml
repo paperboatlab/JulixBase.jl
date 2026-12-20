@@ -1,0 +1,5 @@
+[[results.table]]
+id = "main"
+part = "tables/main.csv"
+kind = "variable"
+rows = 6

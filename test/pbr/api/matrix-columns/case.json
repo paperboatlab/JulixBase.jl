@@ -1,0 +1,129 @@
+{
+  "about": "One element of a matrix signal asked for by its id, which has a comma (R[1,1]): alone and with others, on rows and at. A comma inside brackets does not split the list.",
+  "root": {
+    "files": {
+      "runs/types.pbr": "read/results/types/file.pbr"
+    }
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/rows",
+        "query": {
+          "path": "runs/types.pbr",
+          "table": "main",
+          "columns": "R[1,1]",
+          "as": "csv"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "text/csv"
+        },
+        "text": "t,\"R[1,1]\"\n0,1\n1,0\n2,-1\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/rows",
+        "query": {
+          "path": "runs/types.pbr",
+          "table": "main",
+          "columns": "R[1,1],pos[2]",
+          "as": "csv"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "text/csv"
+        },
+        "text": "t,\"R[1,1]\",pos[2]\n0,1,1\n1,0,1.1\n2,-1,1.2\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/rows",
+        "query": {
+          "path": "runs/types.pbr",
+          "table": "main",
+          "columns": "pos[3],R[2,2],R[1,2]",
+          "as": "csv"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "text/csv"
+        },
+        "text": "t,pos[3],\"R[2,2]\",\"R[1,2]\"\n0,2,1,0\n1,2.1,0,-1\n2,2.2,-1,0\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/at",
+        "query": {
+          "path": "runs/types.pbr",
+          "t": "1",
+          "columns": "R[1,1]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "t": 1,
+          "values": {
+            "R[1,1]": 0
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/at",
+        "query": {
+          "path": "runs/types.pbr",
+          "t": "1",
+          "columns": "R[2,1],pos[1]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "t": 1,
+          "values": {
+            "R[2,1]": 1,
+            "pos[1]": 0.1
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/rows",
+        "query": {
+          "path": "runs/types.pbr",
+          "table": "main",
+          "columns": "R[3,3]",
+          "as": "csv"
+        }
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "error": {
+            "code": "missing",
+            "message": "@any"
+          }
+        }
+      }
+    }
+  ]
+}

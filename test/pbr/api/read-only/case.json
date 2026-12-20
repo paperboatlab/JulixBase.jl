@@ -1,0 +1,60 @@
+{
+  "about": "A read-only root refuses every write.",
+  "root": {
+    "write": false,
+    "files": {
+      "runs/minimal.pbr": "read/results/minimal/file.pbr"
+    }
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "PATCH",
+        "path": "file",
+        "query": {
+          "path": "runs/minimal.pbr"
+        },
+        "headers": {
+          "If-Match": "\"sha256:dcf4b095651b3757203471fd2906fce405f3f11f4de4327e1ee73049b29037ce\"",
+          "Paperboat-Pbr": "0"
+        },
+        "body": {
+          "app": "articula",
+          "title": "x"
+        }
+      },
+      "response": {
+        "status": 403,
+        "json": {
+          "error": {
+            "code": "refused",
+            "message": "@any"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "write",
+        "headers": {
+          "Paperboat-Pbr": "0"
+        },
+        "body": {
+          "kind": "results",
+          "manifest": {},
+          "path": "runs/new.pbr"
+        }
+      },
+      "response": {
+        "status": 403,
+        "json": {
+          "error": {
+            "code": "refused",
+            "message": "@any"
+          }
+        }
+      }
+    }
+  ]
+}

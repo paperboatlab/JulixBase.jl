@@ -1,0 +1,68 @@
+format = "paperboat"
+kind = "results"
+version = "1.0"
+kind_version = "1.1"
+state = "complete"
+created = 2026-12-14T09:00:00Z
+
+[origin]
+app = "julix"
+app_version = "0.6.0"
+engine_version = "julia 1.11.2"
+paperboat_version = "0.10.0"
+
+[[part]]
+path = "events.csv"
+type = "text/csv"
+bytes = 150
+sha256 = "a546d7f2cacfae87c15aba7ebd2d6a5a4e1ac98cab39f259483c48ffac05f34b"
+role = "events"
+
+[[part]]
+path = "tables/cmd.csv"
+type = "text/csv"
+bytes = 19
+sha256 = "a36365556742c8f84375d5e202a35642bb362b3a07f7663e4ed111a0f207e3c9"
+role = "table"
+
+[[part]]
+path = "tables/main.csv"
+type = "text/csv"
+bytes = 113
+sha256 = "b70447e3b2655c1a030bec86fa67ecb1c492210b9a36b72c8d7d19fcb02e9e29"
+role = "table"
+
+[[results.table]]
+id = "cmd"
+part = "tables/cmd.csv"
+kind = "changes"
+rows = 3
+
+[[results.table]]
+id = "main"
+part = "tables/main.csv"
+kind = "fixed"
+dt = 0.5
+rows = 4
+
+[[results.signal]]
+id = "u"
+table = "cmd"
+name = "Command"
+unit = "V"
+interpolation = "hold"
+
+[[results.signal]]
+id = "pos"
+table = "main"
+name = "Position"
+unit = "m"
+shape = [3]
+labels = ["x", "y", "z"]
+
+[[results.signal]]
+id = "temp"
+table = "main"
+name = "Temperature"
+unit = "K"
+start_date = 2026-12-14T09:00:00Z

@@ -1,0 +1,4 @@
+{"do":"cells","part":"tables/main.csv","column":"x","rows":[4],"was":["4"]}
+{"do":"cells","part":"tables/main.csv","column":"v","rows":[3,4],"was":[null,null]}
+{"do":"delete","part":"tables/main.csv","rows":[5]}
+{"do":"manifest","from":"edits/2/manifest.toml"}

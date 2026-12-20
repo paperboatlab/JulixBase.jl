@@ -1,7 +1,7 @@
 format = "paperboat"
 kind = "results"
 version = "1.0"
-kind_version = "1.1"
+kind_version = "1.2"
 state = "complete"
 created = 2026-12-09T14:42:09Z
 title = "Rewritten: position only"

@@ -1,0 +1,134 @@
+{
+  "about": "The head of a plain file and of an edited one; the Edited rule.",
+  "root": {
+    "files": {
+      "runs/minimal.pbr": "read/results/minimal/file.pbr",
+      "runs/edited.pbr": "read/container/edited/file.pbr"
+    }
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "head",
+        "query": {
+          "path": "runs/minimal.pbr"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "path": "runs/minimal.pbr",
+          "form": "zip",
+          "kind": "results",
+          "label": "Paperboat results",
+          "icon": "file-results",
+          "state": "complete",
+          "created": "2026-12-09T14:42:09Z",
+          "version": "1.0",
+          "kind_version": "1.0",
+          "origin": {
+            "app": "simplicial",
+            "app_version": "0.4.1"
+          },
+          "opens": "@any",
+          "edited": false,
+          "edits": {
+            "marks": 0,
+            "data": 0
+          },
+          "etag": "sha256:dcf4b095651b3757203471fd2906fce405f3f11f4de4327e1ee73049b29037ce",
+          "bytes": 808
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "head",
+        "query": {
+          "path": "runs/edited.pbr"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "path": "runs/edited.pbr",
+          "form": "zip",
+          "kind": "results",
+          "label": "Paperboat results",
+          "icon": "file-results",
+          "title": "Spike removed",
+          "state": "complete",
+          "created": "2026-12-09T14:42:09Z",
+          "version": "1.1",
+          "kind_version": "1.0",
+          "origin": {
+            "app": "simplicial",
+            "app_version": "0.4.1"
+          },
+          "opens": "@any",
+          "edited": true,
+          "edits": {
+            "marks": 2,
+            "data": 1
+          },
+          "etag": "sha256:ea92cf995b5147b13b7e902783c5347d594e6ebf05da77e5bad5673f04a67098",
+          "bytes": 3364
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "heads",
+        "headers": {
+          "Paperboat-Pbr": "0"
+        },
+        "body": {
+          "paths": [
+            "runs/minimal.pbr",
+            "runs/none.pbr"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "heads": [
+            {
+              "path": "runs/minimal.pbr",
+              "form": "zip",
+              "kind": "results",
+              "label": "Paperboat results",
+              "icon": "file-results",
+              "state": "complete",
+              "created": "2026-12-09T14:42:09Z",
+              "version": "1.0",
+              "kind_version": "1.0",
+              "origin": {
+                "app": "simplicial",
+                "app_version": "0.4.1"
+              },
+              "opens": "@any",
+              "edited": false,
+              "edits": {
+                "marks": 0,
+                "data": 0
+              },
+              "etag": "sha256:dcf4b095651b3757203471fd2906fce405f3f11f4de4327e1ee73049b29037ce",
+              "bytes": 808
+            },
+            {
+              "path": "runs/none.pbr",
+              "error": {
+                "code": "missing",
+                "message": "@any"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

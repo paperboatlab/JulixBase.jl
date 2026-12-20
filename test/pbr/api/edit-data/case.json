@@ -1,0 +1,190 @@
+{
+  "about": "POST edit writes the same bytes as the library alone (write/edit-data).",
+  "service": {
+    "via": "paperboatd 0.9.0",
+    "by": "cyyth@selkie"
+  },
+  "root": {
+    "write": true,
+    "files": {
+      "runs/step.pbr": "write/edit-data/source.pbr"
+    }
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "edit",
+        "query": {
+          "path": "runs/step.pbr"
+        },
+        "headers": {
+          "If-Match": "\"sha256:454e8db473985c4cb95a22a1e2adb917f70144e65318a8a172a3adf275397c14\"",
+          "Paperboat-Pbr": "0"
+        },
+        "body": {
+          "app": "articula",
+          "app_version": "0.9.0",
+          "note": "Sensor spike removed",
+          "ops": [
+            {
+              "op": "set",
+              "table": "main",
+              "column": "x",
+              "rows": [
+                4
+              ],
+              "values": [
+                4.0
+              ]
+            },
+            {
+              "op": "clear",
+              "table": "main",
+              "column": "v",
+              "rows": [
+                3,
+                4
+              ]
+            },
+            {
+              "op": "delete_rows",
+              "table": "main",
+              "rows": [
+                5
+              ]
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "ETag": "\"sha256:165c99c6cf61d8b64fae09bb7dab13fb2400385024fd07cb966f3c1fe3e1ee79\""
+        },
+        "json": {
+          "edit": 1,
+          "mark": {
+            "at": "2026-12-14T15:20:41Z",
+            "app": "articula",
+            "app_version": "0.9.0",
+            "via": "paperboatd 0.9.0",
+            "by": "cyyth@selkie",
+            "what": "data",
+            "summary": "Set 1 value of x; Cleared 2 values of v; Deleted 1 row of main",
+            "note": "Sensor spike removed",
+            "parts": [
+              "tables/main.csv"
+            ],
+            "before": [
+              "sha256:2d04a98571d1ad5add0c7288f605963196226b226f541213400445992bcc6c04"
+            ],
+            "after": [
+              "sha256:29d7f91f28eed49330e56ac02afad3fe1c4e0e90e56a58366a62096c013c6273"
+            ],
+            "spans": [
+              {
+                "table": "main",
+                "from": 1.5,
+                "to": 2.5
+              }
+            ],
+            "undo": "edits/1.ndjson"
+          }
+        }
+      },
+      "clock": "2026-12-14T15:20:41Z"
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "manifest",
+        "query": {
+          "path": "runs/step.pbr",
+          "as": "toml"
+        }
+      },
+      "response": {
+        "status": 200,
+        "file": "write/edit-data/folder/manifest.toml"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "part",
+        "query": {
+          "path": "runs/step.pbr",
+          "part": "tables/main.csv"
+        }
+      },
+      "response": {
+        "status": 200,
+        "file": "write/edit-data/folder/tables/main.csv"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "part",
+        "query": {
+          "path": "runs/step.pbr",
+          "part": "edits/1.ndjson"
+        }
+      },
+      "response": {
+        "status": 200,
+        "file": "write/edit-data/folder/edits/1.ndjson"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "part",
+        "query": {
+          "path": "runs/step.pbr",
+          "part": "edits/1/manifest.toml"
+        }
+      },
+      "response": {
+        "status": 200,
+        "file": "write/edit-data/folder/edits/1/manifest.toml"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "head",
+        "query": {
+          "path": "runs/step.pbr"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "path": "runs/step.pbr",
+          "form": "zip",
+          "kind": "results",
+          "label": "Paperboat results",
+          "icon": "file-results",
+          "state": "complete",
+          "created": "2026-12-09T14:42:09Z",
+          "version": "1.1",
+          "kind_version": "1.0",
+          "origin": {
+            "app": "simplicial",
+            "app_version": "0.4.1"
+          },
+          "opens": "@any",
+          "edited": true,
+          "edits": {
+            "marks": 1,
+            "data": 1
+          },
+          "etag": "sha256:165c99c6cf61d8b64fae09bb7dab13fb2400385024fd07cb966f3c1fe3e1ee79",
+          "bytes": "@any"
+        }
+      }
+    }
+  ]
+}

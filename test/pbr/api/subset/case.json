@@ -1,0 +1,97 @@
+{
+  "about": "POST subset makes a new file from some signals and a time range (write/subset).",
+  "service": {
+    "via": "paperboatd 0.9.0",
+    "by": "cyyth@selkie"
+  },
+  "root": {
+    "write": true,
+    "files": {
+      "runs/motor-step.pbr": "write/subset/source.pbr"
+    }
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "subset",
+        "headers": {
+          "Paperboat-Pbr": "0"
+        },
+        "body": {
+          "app": "articula",
+          "app_version": "0.9.0",
+          "source": {
+            "path": "runs/motor-step.pbr"
+          },
+          "to": {
+            "path": "runs/subset.pbr"
+          },
+          "signals": [
+            "x"
+          ],
+          "range": [
+            0.5,
+            2.0
+          ],
+          "parameters": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "path": "runs/subset.pbr",
+          "form": "zip",
+          "kind": "results",
+          "label": "Paperboat results",
+          "icon": "file-results",
+          "state": "complete",
+          "created": "2026-12-14T15:31:05Z",
+          "version": "1.1",
+          "kind_version": "1.0",
+          "origin": {
+            "app": "simplicial",
+            "app_version": "0.4.1"
+          },
+          "opens": "@any",
+          "edited": true,
+          "edits": {
+            "marks": 2,
+            "data": 2
+          },
+          "etag": "sha256:746d0d5e6c8e91875daf844967fbeda7750894660590259cf6e2f209e2a11799",
+          "bytes": "@any"
+        }
+      },
+      "clock": "2026-12-14T15:31:05Z"
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "manifest",
+        "query": {
+          "path": "runs/subset.pbr",
+          "as": "toml"
+        }
+      },
+      "response": {
+        "status": 200,
+        "file": "write/subset/folder/manifest.toml"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "part",
+        "query": {
+          "path": "runs/subset.pbr",
+          "part": "tables/main.csv"
+        }
+      },
+      "response": {
+        "status": 200,
+        "file": "write/subset/folder/tables/main.csv"
+      }
+    }
+  ]
+}

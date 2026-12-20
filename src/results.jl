@@ -9,11 +9,12 @@
 # Every double is written in the container's one spelling (container.md 3.3) and read back bit for bit; what a newer
 # minor adds is kept on rewrite and counted in `unknown`.
 
-const RESULTS_KIND_VERSION = "1.0"
+const RESULTS_KIND_VERSION = "1.1"
 const RESULTS_TABLE_KINDS = Set(["variable", "fixed", "changes"])
 const RESULTS_TYPES = Set(["f64", "i64", "bool", "text"])
 const RESULTS_PRIMARY_ROLES = Set(["flow", "model", "script", "cell"])
 const EVENTS_HEADER = ["t", "kind", "name", "value", "note"]
+const EVENTS_HEADER_SIGNAL = ["t", "kind", "name", "value", "note", "signal"]
 const PARAMETERS_HEADER = ["kind", "name", "value", "type", "unit", "path", "description"]
 const LOG_HEADER = ["wall", "t", "level", "source", "text"]
 const COPY_LIMIT = 8 << 20  # the plain-text sources copied in, in all (container.md 4.1)
@@ -25,7 +26,7 @@ const RESULTS_KEYS = Dict{Tuple, Vector{String}}(
     ("results", "solver") => ["name", "rtol", "atol", "dt", "max_step"],
     ("results", "table") => ["id", "part", "kind", "unit", "dt", "rows"],
     ("results", "signal") => ["id", "table", "name", "unit", "display_unit", "path", "description", "type",
-                              "interpolation", "shape", "tolerance"],
+                              "interpolation", "shape", "labels", "start_date", "tolerance"],
     ("results", "signal", "tolerance") => ["rtol", "atol"],
     ("results", "view") => ["name", "mode", "signals", "x", "y", "cursors", "display_units", "hidden"],
 )
@@ -147,7 +148,12 @@ hash. A `PbrRefused` when a reader must refuse it; a `PbrError` when it isn't re
 kind, or a newer results major: `read_pbr` opens it as a container).
 """
 function load_results(path::AbstractString)
-    c = read_pbr(path)
+    c, hashes = if has_pbr_service()
+        read_pbr_service(pbr_socket(), path)
+    else
+        c_local = read_pbr(path)
+        c_local, OrderedDict{String, Symbol}(p => check_part(c_local, p) for p in keys(c_local.parts))
+    end
     (c.opens == :kind && c.kind == "results") ||
         throw(PbrError("$path: a $(c.kind) $(something(c.kind_version, "?")) file, not results $RESULTS_KIND_VERSION: it opens as a container only (read_pbr)"))
     m = c.manifest
@@ -161,7 +167,7 @@ function load_results(path::AbstractString)
                 sub_table(section, "solver"), results_items(m, "view"), tables, signals, c.state, c.stopped,
                 copy(c.unknown), Dict{String, OrderedDict{String, Vector}}(),
                 part_rows(c, "events.csv", ("t",)), part_rows(c, "parameters.csv", ()), part_rows(c, "log.csv", ("t",)),
-                OrderedDict{String, Symbol}(p => check_part(c, p) for p in keys(c.parts)))
+                hashes)
     for (id, t) in tables
         haskey(c.parts, get(t, "part", "")) && read_columns!(r, id)
     end
@@ -177,6 +183,13 @@ function column_types(r::Results, table_id)
         end
     end
     types
+end
+
+function empty_typed_vector(ty::AbstractString)
+    ty == "f64" && return Float64[]
+    ty == "i64" && return Int64[]
+    ty == "bool" && return Bool[]
+    String[]
 end
 
 function read_columns!(r::Results, table_id)
@@ -195,8 +208,9 @@ function read_columns!(r::Results, table_id)
             throw(PbrError("$part, row $(rows.row): $(e.msg)"))
         end
     end
-    for (h, v) in cols
-        cols[h] = narrow(v)
+    for (_, h, ty) in keep
+        v = cols[h]
+        cols[h] = isempty(v) ? empty_typed_vector(ty) : narrow(v)
     end
     r.columns[table_id] = cols
 end
@@ -256,8 +270,15 @@ function Base.getindex(r::Results, signal_id::AbstractString)
     tbl = r.tables[tbl_id]
     dt = get(tbl, "kind", nothing) == "fixed" && haskey(tbl, "dt") ? Float64(tbl["dt"]) : nothing
     events = _results_events(r.events, signal_id)
+    sd = get(s, "start_date", nothing)
+    start = sd === nothing ? nothing :
+            sd isa DateTime ? sd :
+            sd isa PbrTime ? DateTime(sd) :
+            DateTime(PbrTime(string(sd)))
+    raw_labels = get(s, "labels", nothing)
+    labels = raw_labels === nothing ? nothing : String[string(l) for l in raw_labels]
     Series(cols["t"], value; name = String(signal_id), unit = get(s, "unit", nothing),
-           interpolation, events, dt, description = get(s, "description", nothing))
+           interpolation, events, start, labels, dt, description = get(s, "description", nothing))
 end
 
 """`primary_source(r)`: the source that decides stale (container.md 2.3), the first whose role is flow, model, script or cell."""
@@ -382,25 +403,49 @@ While it writes, the file is the folder `.<name>.writing/` beside the target, a 
 behind; `close(w)` makes the zip and renames it onto the target (`form = :folder`: the folder form). Parts:
 `write_table!`, `open_table` (row by row), `add_source!`, `write_events!`, `write_parameters!`, `write_log!`.
 """
+function uses_results_1_1(m::AbstractDict)
+    for s in results_items(m, "signal")
+        s isa AbstractDict || continue
+        (haskey(s, "labels") || haskey(s, "start_date")) && return true
+    end
+    false
+end
+
 mutable struct ResultsWriter
     manifest::TomlTable
+    caller_kind_version::Bool
     copy_limit::Int
     copied::Int
     tables::OrderedDict{String, TableRows}
     w::PbrWriter
 end
 
+function _require_results_1_1!(w::ResultsWriter, reason::AbstractString)
+    if !w.caller_kind_version
+        w.manifest["kind_version"] = RESULTS_KIND_VERSION
+    else
+        major_minor(w.manifest["kind_version"], "kind_version") < (1, 1) &&
+            throw(PbrError("$reason requires kind_version >= \"1.1\", got $(repr(w.manifest["kind_version"]))"))
+    end
+end
+
 function ResultsWriter(target::AbstractString, manifest = nothing; copy_limit::Integer = COPY_LIMIT)
     m = manifest === nothing ? TomlTable() : as_table(manifest)
     m["kind"] = "results"
-    haskey(m, "kind_version") || (m["kind_version"] = RESULTS_KIND_VERSION)
+    caller_kv = haskey(m, "kind_version")
+    uses_1_1 = uses_results_1_1(m)
+    if !caller_kv
+        m["kind_version"] = uses_1_1 ? RESULTS_KIND_VERSION : "1.0"
+    elseif uses_1_1 && major_minor(m["kind_version"], "kind_version") < (1, 1)
+        throw(PbrError("Results 1.1 signal keys (labels, start_date) require kind_version >= \"1.1\", got $(repr(m["kind_version"]))"))
+    end
     haskey(m, "created") || (m["created"] = PbrTime(format_time(floor(Dates.now(Dates.UTC), Dates.Second))))
     haskey(m, "origin") || (m["origin"] = script_origin())
     section = get!(TomlTable, m, "results")
     get!(() -> Any[], section, "table")
     get!(() -> Any[], section, "signal")
     results_doubles!(m)
-    ResultsWriter(m, copy_limit, 0, OrderedDict{String, TableRows}(), PbrWriter(target, m; kind = RESULTS))
+    ResultsWriter(m, caller_kv, copy_limit, 0, OrderedDict{String, TableRows}(), PbrWriter(target, m; kind = RESULTS))
 end
 
 function table_entry!(w::ResultsWriter, table_id)
@@ -521,16 +566,38 @@ row_get(row::AbstractDict, h) = haskey(row, h) ? row[h] : get(row, Symbol(h), no
 row_get(row::NamedTuple, h) = get(row, Symbol(h), nothing)
 text_cell(v) = v === nothing || v === missing ? nothing : string(v)
 
-"""`write_events!(w, rows)`: events.csv, rows (NamedTuples or Dicts) of `t`, `kind`, `name`, `value`, `note`."""
-write_events!(w::ResultsWriter, rows) =
-    write_rows!(w, "events.csv", "events", EVENTS_HEADER, rows, (h, v) -> h == "t" ? format_typed(v, "f64") : text_cell(v))
+"""`write_events!(w, rows)`: events.csv, rows (NamedTuples, Dicts or Events) of `t`, `kind`, `name`, `value`, `note` (and optional `signal`)."""
+function write_events!(w::ResultsWriter, rows)
+    materialized = collect(rows)
+    has_signal = any(materialized) do row
+        v = _event_field(row, "signal")
+        v !== nothing && v !== missing && !(v isa AbstractString && isempty(v))
+    end
+    has_signal && _require_results_1_1!(w, "events.csv signal column")
+    header = has_signal ? EVENTS_HEADER_SIGNAL : EVENTS_HEADER
+    io = append_part(w.w, "events.csv"; type = "text/csv", role = "events")
+    write(io, format_row(header))
+    for row in materialized
+        write(io, format_row(
+            if h == "t"
+                format_typed(_event_field(row, h), "f64")
+            elseif h == "signal"
+                v = _event_field(row, h)
+                (v === nothing || v === missing || (v isa AbstractString && isempty(v))) ? nothing : string(v)
+            else
+                text_cell(_event_field(row, h))
+            end
+            for h in header
+        ))
+    end
+end
 
-"""
-`write_parameters!(w, rows)`: parameters.csv, rows of `kind`, `name`, `value`, `type`, `unit`, `path`, `description`. A
-value that isn't text is spelt as its type (given, or `f64` for a float, `i64` for an integer, `bool` for a Bool).
-"""
-function write_parameters!(w::ResultsWriter, rows)
-    out = map(rows) do row
+_event_field(e::Event, h::AbstractString) =
+    h == "t" ? e.t : h == "kind" ? e.kind : h == "name" ? e.name : h == "value" ? e.value : h == "note" ? e.note : nothing
+_event_field(row, h::AbstractString) = row_get(row, h)
+
+function _normalize_parameters(rows)
+    map(rows) do row
         d = OrderedDict{String, Any}(string(k) => v for (k, v) in pairs(row))
         v = get(d, "value", nothing)
         if v !== nothing && v !== missing && !(v isa AbstractString)
@@ -540,10 +607,27 @@ function write_parameters!(w::ResultsWriter, rows)
         get(d, "type", nothing) === nothing && (d["type"] = "text")
         d
     end
-    write_rows!(w, "parameters.csv", "parameters", PARAMETERS_HEADER, out, (h, v) -> text_cell(v))
+end
+
+"""
+`write_parameters!(w, rows)`: parameters.csv, rows of `kind`, `name`, `value`, `type`, `unit`, `path`, `description`. A
+value that isn't text is spelt as its type (given, or `f64` for a float, `i64` for an integer, `bool` for a Bool).
+"""
+function write_parameters!(w::ResultsWriter, rows)
+    write_rows!(w, "parameters.csv", "parameters", PARAMETERS_HEADER, _normalize_parameters(rows), (h, v) -> text_cell(v))
 end
 
 const LOG_FIRST, LOG_LAST = 10_000, 1_000
+
+function _normalize_log_rows(rows)
+    rows = collect(rows)
+    if length(rows) > LOG_FIRST + LOG_LAST
+        n = length(rows) - LOG_FIRST - LOG_LAST
+        gap = (wall = row_get(rows[LOG_FIRST + 1], "wall"), t = nothing, level = "info", source = "log", text = "$n lines left out")
+        rows = [rows[1:LOG_FIRST]; gap; rows[end-LOG_LAST+1:end]]
+    end
+    rows
+end
 
 """
 `write_log!(w, rows)`: log.csv, rows of `wall` (a `DateTime` in UTC, or its RFC 3339 text), `t`, `level`, `source`,
@@ -551,12 +635,7 @@ const LOG_FIRST, LOG_LAST = 10_000, 1_000
 (container.md 4.5).
 """
 function write_log!(w::ResultsWriter, rows)
-    rows = collect(rows)
-    if length(rows) > LOG_FIRST + LOG_LAST
-        n = length(rows) - LOG_FIRST - LOG_LAST
-        gap = (wall = row_get(rows[LOG_FIRST + 1], "wall"), t = nothing, level = "info", source = "log", text = "$n lines left out")
-        rows = [rows[1:LOG_FIRST]; gap; rows[end-LOG_LAST+1:end]]
-    end
+    rows = _normalize_log_rows(rows)
     write_rows!(w, "log.csv", "log", LOG_HEADER, rows, (h, v) ->
         v === nothing || v === missing ? nothing : h == "wall" ? format_time(v) : h == "t" ? format_typed(v, "f64") : string(v))
 end
@@ -566,6 +645,7 @@ function Base.close(w::ResultsWriter; form::Symbol = :zip)
     for rows in values(w.tables)
         rows.entry["rows"] = rows.rows
     end
+    uses_results_1_1(w.manifest) && _require_results_1_1!(w, "Results 1.1 signal keys (labels, start_date)")
     w.w.manifest = w.manifest
     close(w.w; form)
 end
@@ -589,26 +669,470 @@ function table_columns(table)
     out
 end
 
+# ---- service writing path (paperboat-pbr/0) ----
+
+function _prepare_service_tables(m::TomlTable, tables_in::OrderedDict{String, OrderedDict{String, Any}}, units)
+    section = get!(TomlTable, m, "results")
+    tbl_list = get!(() -> Any[], section, "table")
+    sig_list = get!(() -> Any[], section, "signal")
+    existing_tables = Dict{String, TomlTable}(t["id"] => t for t in tbl_list if t isa AbstractDict && haskey(t, "id"))
+    by_col = Dict{String, String}()
+    for s in sig_list
+        s isa AbstractDict || continue
+        for e in element_ids(s)
+            by_col[e] = get(s, "type", "f64")
+        end
+    end
+
+    specs = NamedTuple[]
+    for (tbl_id, cols) in tables_in
+        length(Set(length(v) for v in values(cols))) > 1 &&
+            throw(PbrError("table $tbl_id: columns of different lengths"))
+        ids = collect(keys(cols))
+        (isempty(ids) || ids[1] != "t") && throw(PbrError("table $tbl_id: its first column is t"))
+        tbl_entry = get(existing_tables, tbl_id, nothing)
+        if tbl_entry === nothing
+            tbl_entry = TomlTable("id" => tbl_id, "kind" => "variable")
+            push!(tbl_list, tbl_entry)
+            existing_tables[tbl_id] = tbl_entry
+        end
+        col_types = ["f64"]
+        for id in ids[2:end]
+            if !haskey(by_col, id)
+                occursin('[', id) && throw(PbrError("table $tbl_id: column $id has no signal (an element of one with a shape?)"))
+                ty = infer_type(cols[id])
+                s = TomlTable("id" => id, "table" => tbl_id)
+                ty == "f64" || (s["type"] = ty)
+                push!(sig_list, s)
+                by_col[id] = ty
+            end
+            push!(col_types, by_col[id])
+        end
+        if units !== nothing
+            for s in sig_list
+                get(s, "table", nothing) == tbl_id || continue
+                u = row_get(units, s["id"])
+                u === nothing || (s["unit"] = String(u))
+            end
+        end
+        tbl_sigs = Any[s for s in sig_list if get(s, "table", nothing) == tbl_id]
+        push!(specs, (id = tbl_id, entry = tbl_entry, signals = tbl_sigs, cols = cols, types = col_types))
+    end
+    specs
+end
+
+function _write_results_service(sock::AbstractString, path::AbstractString, m_in::TomlTable,
+                                tables_in::OrderedDict{String, OrderedDict{String, Any}};
+                                units = nothing, sources = (), events = nothing, parameters = nothing,
+                                log = nothing, copy_limit::Integer = COPY_LIMIT)
+    m = deepcopy(m_in)
+    haskey(m, "created") || (m["created"] = PbrTime(format_time(floor(Dates.now(Dates.UTC), Dates.Second))))
+    haskey(m, "origin") || (m["origin"] = script_origin())
+    results_doubles!(m)
+    specs = _prepare_service_tables(m, tables_in, units)
+
+    # Validate explicit kind_version against 1.1 features before contacting the service.
+    caller_kv = haskey(m, "kind_version")
+    mat_events = events === nothing ? nothing : collect(events)
+    has_event_signal = mat_events !== nothing && any(mat_events) do row
+        v = _event_field(row, "signal")
+        v !== nothing && v !== missing && !(v isa AbstractString && isempty(v))
+    end
+    if caller_kv && (uses_results_1_1(m) || has_event_signal) && major_minor(m["kind_version"], "kind_version") < (1, 1)
+        throw(PbrError("Results 1.1 features require kind_version >= \"1.1\", got $(repr(m["kind_version"]))"))
+    end
+
+    # Base manifest for POST /pbr/0/write: omit format, kind, version, kind_version, state, part, and table/signal.
+    base_m = TomlTable()
+    for (k, v) in m
+        k in ("format", "kind", "version", "kind_version", "state", "part") && continue
+        if k == "results" && v isa AbstractDict
+            sec = TomlTable()
+            for (rk, rv) in v
+                rk in ("table", "signal") && continue
+                sec[rk] = rv
+            end
+            base_m["results"] = sec
+        else
+            base_m[k] = v
+        end
+    end
+    haskey(base_m, "results") || (base_m["results"] = TomlTable())
+
+    rel = service_relpath(path)
+    started = _pbr_service_post_json(sock, "write", OrderedDict{String, Any}(
+        "kind" => "results",
+        "manifest" => base_m,
+        "path" => rel,
+    ))
+    write_id = string(started[:id])
+
+    try
+        # Sources: upload copied text parts and track [[source]] entries.
+        source_entries = Any[deepcopy(s) for s in get(m, "source", Any[])]
+        copied_total = 0
+        sources_touched = false
+        for s in sources
+            sources_touched = true
+            src_path = string(row_get(s, "path"))
+            raw_data = something(row_get(s, "data"), row_get(s, "text"))
+            bytes = raw_data isa AbstractString ? Vector{UInt8}(codeunits(raw_data)) : Vector{UInt8}(raw_data)
+            copied_opt = row_get(s, "copied")
+            role = row_get(s, "role")
+            idx = findfirst(e -> get(e, "path", nothing) == src_path, source_entries)
+            entry = if idx === nothing
+                e = TomlTable("path" => src_path)
+                role === nothing || (e["role"] = String(role))
+                push!(source_entries, e)
+                e
+            else
+                source_entries[idx]
+            end
+            entry["sha256"] = "sha256:" * bytes2hex(SHA.sha256(bytes))
+            entry["bytes"] = length(bytes)
+            if is_plain_text(bytes) && copied_total + length(bytes) <= copy_limit
+                dest = something(copied_opt, source_copy(src_path))
+                entry["copied"] = dest
+                copied_total += length(bytes)
+                _pbr_service_ok(pbr_http_request(sock, "PUT", "write/$write_id/part";
+                                                 query = ["part" => dest, "type" => media_type(src_path), "role" => "source"],
+                                                 body = bytes, content_type = media_type(src_path)))
+            else
+                delete!(entry, "copied")
+            end
+        end
+
+        # Tables & rows
+        for spec in specs
+            tbl_clean = TomlTable(k => v for (k, v) in spec.entry if k != "rows")
+            _pbr_service_post_json(sock, "write/$write_id/results/table", OrderedDict{String, Any}(
+                "table" => tbl_clean,
+                "signals" => spec.signals,
+            ))
+            vs = collect(values(spec.cols))
+            nrows = isempty(vs) ? 0 : length(vs[1])
+            if nrows > 0
+                buf = IOBuffer()
+                batch = 0
+                for i in 1:nrows
+                    write(buf, format_row(format_typed(vs[c][i], spec.types[c]) for c in eachindex(vs)))
+                    batch += 1
+                    if batch == 4096 || i == nrows
+                        _pbr_service_ok(pbr_http_request(sock, "POST", "write/$write_id/results/rows";
+                                                         query = ["table" => spec.id],
+                                                         body = take!(buf), content_type = "text/csv"))
+                        batch = 0
+                    end
+                end
+            end
+        end
+
+        # Events
+        if mat_events !== nothing
+            ev_rows = Any[]
+            for row in mat_events
+                d = OrderedDict{String, Any}(
+                    "t" => _event_field(row, "t") === nothing || _event_field(row, "t") === missing ? nothing : Float64(_event_field(row, "t")),
+                    "kind" => text_cell(_event_field(row, "kind")),
+                    "name" => text_cell(_event_field(row, "name")),
+                    "value" => text_cell(_event_field(row, "value")),
+                    "note" => text_cell(_event_field(row, "note")),
+                )
+                if has_event_signal
+                    sig = _event_field(row, "signal")
+                    d["signal"] = (sig === nothing || sig === missing || (sig isa AbstractString && isempty(sig))) ? nothing : string(sig)
+                end
+                push!(ev_rows, d)
+            end
+            _pbr_service_post_json(sock, "write/$write_id/results/events", OrderedDict{String, Any}("rows" => ev_rows))
+        end
+
+        # Parameters
+        if parameters !== nothing
+            param_rows = Any[OrderedDict{String, Any}(h => text_cell(get(d, h, nothing)) for h in PARAMETERS_HEADER)
+                             for d in _normalize_parameters(parameters)]
+            _pbr_service_post_json(sock, "write/$write_id/results/parameters", OrderedDict{String, Any}("rows" => param_rows))
+        end
+
+        # Log
+        if log !== nothing
+            log_rows = Any[]
+            for row in _normalize_log_rows(log)
+                wall = row_get(row, "wall")
+                t_val = row_get(row, "t")
+                push!(log_rows, OrderedDict{String, Any}(
+                    "wall" => (wall === nothing || wall === missing) ? nothing : format_time(wall),
+                    "t" => (t_val === nothing || t_val === missing) ? nothing : Float64(t_val),
+                    "level" => text_cell(row_get(row, "level")),
+                    "source" => text_cell(row_get(row, "source")),
+                    "text" => text_cell(row_get(row, "text")),
+                ))
+            end
+            _pbr_service_post_json(sock, "write/$write_id/results/log", OrderedDict{String, Any}("rows" => log_rows))
+        end
+
+        # Finish
+        finish_payload = OrderedDict{String, Any}()
+        if sources_touched
+            finish_payload["manifest"] = OrderedDict{String, Any}("source" => source_entries)
+        end
+        _pbr_service_post_json(sock, "write/$write_id/finish", finish_payload)
+    catch
+        try
+            pbr_http_request(sock, "DELETE", "write/$write_id")
+        catch
+        end
+        rethrow()
+    end
+    path
+end
+
+# ---- saving Series and collections of Series ----
+
+function _series_pbr_type(val::AbstractArray)
+    U = nonmissingtype(eltype(val))
+    U === Bool && return "bool"
+    U <: Integer && return "i64"
+    U <: AbstractString && return "text"
+    "f64"
+end
+
+function _series_matches_dt(s::Series, d::Float64)
+    (isfinite(d) && d > 0) || return false
+    n = length(s.t)
+    n < 2 && return true
+    tol = 1e-12 * d
+    for i in 1:n-1
+        abs((s.t[i + 1] - s.t[i]) - d) <= tol || return false
+    end
+    true
+end
+
+function _is_changes_group(t::Vector{Float64}, items::Vector{Tuple{String, Series}})
+    all(p -> p[2].interpolation === :hold, items) || return false
+    n = length(t)
+    n == 0 && return false
+    n == 1 && return true
+    for i in 2:n
+        changed = false
+        for (_, s) in items
+            if !isequal(_sample_at(s.value, i), _sample_at(s.value, i - 1))
+                changed = true
+                break
+            end
+        end
+        changed || return false
+    end
+    true
+end
+
+function _prepare_series_collection(items::Vector{Tuple{String, Series}}; events = nothing)
+    isempty(items) && throw(PbrError("cannot save an empty collection of Series"))
+    seen = Set{String}()
+    for (id, _) in items
+        (isempty(id) || id == "t" || occursin('[', id) || occursin(']', id)) &&
+            throw(PbrError("invalid signal id $(repr(id)): must be non-empty, not \"t\", and hold no brackets"))
+        id in seen && throw(PbrError("duplicate signal id $(repr(id))"))
+        push!(seen, id)
+    end
+
+    groups = OrderedDict{Vector{UInt64}, Vector{Tuple{String, Series}}}()
+    for pair in items
+        key = reinterpret.(UInt64, pair[2].t)
+        push!(get!(() -> Tuple{String, Series}[], groups, key), pair)
+    end
+
+    table_entries = Any[]
+    signal_entries = Any[]
+    tables_cols = OrderedDict{String, OrderedDict{String, Any}}()
+
+    for (k, (_, group)) in enumerate(groups)
+        tbl_id = k == 1 ? "main" : "main$k"
+        t = group[1][2].t
+        dts = unique(reinterpret(UInt64, s.dt) for (_, s) in group if s.dt !== nothing)
+        tbl_entry = if length(dts) == 1 && _series_matches_dt(group[1][2], reinterpret(Float64, only(dts)))
+            TomlTable("id" => tbl_id, "kind" => "fixed", "dt" => reinterpret(Float64, only(dts)))
+        elseif isempty(dts) && _is_changes_group(t, group)
+            TomlTable("id" => tbl_id, "kind" => "changes")
+        else
+            TomlTable("id" => tbl_id, "kind" => "variable")
+        end
+        push!(table_entries, tbl_entry)
+
+        cols = OrderedDict{String, Any}("t" => t)
+        for (id, s) in group
+            sig = TomlTable("id" => id, "table" => tbl_id)
+            (!isempty(s.name) && s.name != id) && (sig["name"] = s.name)
+            s.unit !== nothing && (sig["unit"] = s.unit)
+            s.description !== nothing && (sig["description"] = s.description)
+            ty = _series_pbr_type(s.value)
+            ty == "f64" || (sig["type"] = ty)
+            s.interpolation == :linear || (sig["interpolation"] = string(s.interpolation))
+            if ndims(s.value) == 1
+                s.labels !== nothing &&
+                    throw(PbrError("signal $id: labels requires a vector or matrix Series (with shape)"))
+                cols[id] = s.value
+            elseif ndims(s.value) == 2
+                m_dim = size(s.value, 2)
+                sig["shape"] = Any[m_dim]
+                if s.labels !== nothing
+                    all(!isempty, s.labels) || throw(PbrError("signal $id: labels must be non-empty strings"))
+                    sig["labels"] = Any[l for l in s.labels]
+                end
+                for j in 1:m_dim
+                    cols["$id[$j]"] = s.value[:, j]
+                end
+            else
+                r_dim, c_dim = size(s.value, 2), size(s.value, 3)
+                sig["shape"] = Any[r_dim, c_dim]
+                if s.labels !== nothing
+                    all(!isempty, s.labels) || throw(PbrError("signal $id: labels must be non-empty strings"))
+                    sig["labels"] = Any[l for l in s.labels]
+                end
+                for i in 1:r_dim, j in 1:c_dim
+                    cols["$id[$i,$j]"] = s.value[:, i, j]
+                end
+            end
+            s.start !== nothing && (sig["start_date"] = PbrTime(format_time(s.start)))
+            push!(signal_entries, sig)
+        end
+        tables_cols[tbl_id] = cols
+    end
+
+    all_events = NamedTuple[]
+    for (id, s) in items
+        for e in s.events
+            push!(all_events, (t = e.t, kind = e.kind, name = e.name, value = e.value, note = e.note, signal = id))
+        end
+    end
+    if events !== nothing
+        for ev in events
+            if ev isa Event
+                push!(all_events, (t = ev.t, kind = ev.kind, name = ev.name, value = ev.value, note = ev.note, signal = nothing))
+            else
+                t_val = row_get(ev, "t")
+                push!(all_events, (t = t_val === nothing || t_val === missing ? nothing : Float64(t_val),
+                                   kind = row_get(ev, "kind"), name = row_get(ev, "name"),
+                                   value = row_get(ev, "value"), note = row_get(ev, "note"),
+                                   signal = row_get(ev, "signal")))
+            end
+        end
+    end
+    sort!(all_events; by = e -> e.t === nothing ? Inf : Float64(e.t), alg = MergeSort)
+    final_events = isempty(all_events) ? nothing : all_events
+    table_entries, signal_entries, tables_cols, final_events
+end
+
+function _save_series_collection(path::AbstractString, items::Vector{Tuple{String, Series}};
+                                 units = nothing, title = nothing, description = nothing,
+                                 manifest = nothing, sources = (), events = nothing,
+                                 parameters = nothing, log = nothing, form::Symbol = :zip)
+    table_entries, signal_entries, tables_cols, final_events = _prepare_series_collection(items; events)
+    m = manifest === nothing ? TomlTable("environment" => machine_environment()) : as_table(manifest)
+    title === nothing || (m["title"] = String(title))
+    description === nothing || (m["description"] = String(description))
+    section = get!(TomlTable, m, "results")
+    section["table"] = table_entries
+    section["signal"] = signal_entries
+    if units !== nothing
+        for s in signal_entries
+            u = row_get(units, s["id"])
+            u === nothing || (s["unit"] = String(u))
+        end
+    end
+    if has_pbr_service() && form == :zip
+        return _write_results_service(pbr_socket(), path, m, tables_cols;
+                                      sources, events = final_events, parameters, log)
+    end
+    w = ResultsWriter(path, m)
+    try
+        for s in sources
+            add_source!(w, row_get(s, "path"), something(row_get(s, "data"), row_get(s, "text"));
+                        copied = row_get(s, "copied"), role = row_get(s, "role"))
+        end
+        for (id, cols) in tables_cols
+            write_table!(w, id, cols)
+        end
+        final_events === nothing || write_events!(w, final_events)
+        parameters === nothing || write_parameters!(w, parameters)
+        log === nothing || write_log!(w, log)
+        close(w; form)
+    catch
+        abort!(w)
+        rethrow()
+    end
+    path
+end
+
 """
+    save_results(path, s::Series; title, description, manifest, sources, events, parameters, log, form = :zip)
+    save_results(path, series::AbstractVector{<:Series}; ...)
+    save_results(path, nt::NamedTuple; ...)
     save_results(path, table; units, title, description, manifest, sources, events, parameters, log, form = :zip)
 
-Write a results file in one go from any Tables.jl table with a time column `t` (a NamedTuple of vectors, a
-DataFrame, a `SystemRun`), or several: `Dict("main" => table, "ctrl" => table2)`. Each other column is a signal, its
-type by its element type (`Float64` f64, an integer i64, `Bool` bool, a string text; `missing` where it has no sample).
+Write a results file from a [`Series`](@ref), a collection of `Series` (vector, NamedTuple, Dict, or pairs), or any
+Tables.jl table with a time column `t` (a NamedTuple of vectors, a DataFrame, a `SystemRun`), or several tables:
+`Dict("main" => table, "ctrl" => table2)`.
 
-- `units`: signal id => unit; `title`, `description`: the user's words.
-- `manifest`: as `ResultsWriter` takes it; by default a script's (`origin`), with this machine in `[environment]`.
-- `sources`: `(path, text or data, copied?, role?)` each (NamedTuples or Dicts).
-- `events`, `parameters`, `log`: their rows (`write_events!`, `write_parameters!`, `write_log!`).
+For `Series` collections:
+- Series with identical time vectors share a table (`fixed` with `dt` when uniform with `dt`, `changes` for `:hold`
+  series whose rows record changes, else `variable`).
+- Vector and matrix series are written with `shape` (and `labels` when set; CSV headers stay `id[1]`, `id[1,2]`, …).
+- Calendar `start` (`start_date`), `labels`, and per-signal events (`events.csv` `signal` column) emit Results 1.1;
+  files without them emit Results 1.0.
+- When `PAPERBOAT_PBR` is set and `form == :zip`, writes and reads route through the pbr service; standalone
+  otherwise, producing identical bytes.
 """
+function save_results(path::AbstractString, s::Series; units = nothing, title = nothing, description = nothing,
+                      manifest = nothing, sources = (), events = nothing, parameters = nothing, log = nothing,
+                      form::Symbol = :zip)
+    id = isempty(s.name) ? "value" : s.name
+    _save_series_collection(path, Tuple{String, Series}[(id, s)];
+                            units, title, description, manifest, sources, events, parameters, log, form)
+end
+
+function save_results(path::AbstractString, series::AbstractVector{<:Series}; units = nothing, title = nothing,
+                      description = nothing, manifest = nothing, sources = (), events = nothing,
+                      parameters = nothing, log = nothing, form::Symbol = :zip)
+    isempty(series) && throw(PbrError("cannot save an empty collection of Series"))
+    items = Tuple{String, Series}[
+        (if isempty(s.name)
+            length(series) == 1 ? "value" :
+                throw(PbrError("every Series in a multi-series vector must have a non-empty name (or pass a NamedTuple/Dict)"))
+        else
+            s.name
+        end, s)
+        for s in series
+    ]
+    _save_series_collection(path, items; units, title, description, manifest, sources, events, parameters, log, form)
+end
+
 function save_results(path::AbstractString, table; units = nothing, title = nothing, description = nothing,
                       manifest = nothing, sources = (), events = nothing, parameters = nothing, log = nothing,
                       form::Symbol = :zip)
+    if table isa NamedTuple && !isempty(table) && all(v -> v isa Series, values(table))
+        items = Tuple{String, Series}[(string(k), v) for (k, v) in pairs(table)]
+        return _save_series_collection(path, items; units, title, description, manifest, sources, events, parameters, log, form)
+    elseif table isa AbstractDict && !isempty(table) && all(v -> v isa Series, values(table))
+        items = Tuple{String, Series}[(string(k), v) for (k, v) in table]
+        return _save_series_collection(path, items; units, title, description, manifest, sources, events, parameters, log, form)
+    elseif table isa AbstractVector && !isempty(table) && all(v -> v isa Pair && last(v) isa Series, table)
+        items = Tuple{String, Series}[(string(first(p)), last(p)) for p in table]
+        return _save_series_collection(path, items; units, title, description, manifest, sources, events, parameters, log, form)
+    elseif table isa Tuple && !isempty(table) && all(v -> v isa Series, table)
+        return save_results(path, Series[s for s in table];
+                            units, title, description, manifest, sources, events, parameters, log, form)
+    end
     tables = table isa AbstractDict && all(v -> !(v isa AbstractVector), values(table)) ?
              OrderedDict{String, Any}(string(k) => v for (k, v) in table) : OrderedDict{String, Any}("main" => table)
     m = manifest === nothing ? TomlTable("environment" => machine_environment()) : as_table(manifest)
     title === nothing || (m["title"] = String(title))
     description === nothing || (m["description"] = String(description))
+    if has_pbr_service() && form == :zip
+        tables_cols = OrderedDict{String, OrderedDict{String, Any}}(id => table_columns(t) for (id, t) in tables)
+        return _write_results_service(pbr_socket(), path, m, tables_cols;
+                                      units, sources, events, parameters, log)
+    end
     w = ResultsWriter(path, m)
     try
         for s in sources
@@ -756,6 +1280,35 @@ function save_results(path::AbstractString, r::StationResult; title = nothing, d
         for (k, v) in as_table(manifest)
             m[k] = v
         end
+    end
+    if has_pbr_service() && form == :zip
+        all_sources = Any[]
+        if r isa FlowRun && r.flow != "flow"
+            fp = source_path(r.flow, path)
+            push!(all_sources, (path = fp, data = r.flow_text, role = "flow", copied = copy_path(fp)))
+        end
+        for s in sources
+            p = row_get(s, "path")
+            push!(all_sources, (path = p, data = something(row_get(s, "data"), row_get(s, "text")),
+                                role = row_get(s, "role"), copied = something(row_get(s, "copied"), copy_path(p))))
+        end
+        pst = read_pst(st.path)
+        bytes2hex(SHA.sha256(pst.bytes)) == st.sha256 ||
+            throw(PbrError("$(st.path) changed since the run: save the results before changing it"))
+        rel_st = source_path(st.path, path)
+        push!(get!(() -> Any[], m, "source"),
+              TomlTable("path" => rel_st, "role" => "station", "sha256" => "sha256:" * st.module_sha256, "bytes" => length(pst.wasm)))
+        module_path = String(get(pst.meta[:module], :path, "station.wasm"))
+        for name in sort(collect(keys(pst.files)); by = codeunits)
+            data = pst.files[name]
+            (name == module_path || name == "PACKAGE.json" || !isvalid(String, data)) && continue
+            push!(all_sources, (path = "$rel_st/$name", data = data, role = "station", copied = copy_path("$rel_st/$name")))
+        end
+        tables_cols = OrderedDict{String, OrderedDict{String, Any}}(t.id => t.columns for t in tables)
+        log_rows = isempty(r.messages) ? nothing :
+            [(wall = floor(r.finished, Dates.Millisecond), t = nothing, level = "info", source = "station", text = msg) for msg in r.messages]
+        return _write_results_service(pbr_socket(), path, m, tables_cols;
+                                      sources = all_sources, parameters = station_parameters(r), log = log_rows, copy_limit)
     end
     w = ResultsWriter(path, m; copy_limit)
     try

@@ -1,0 +1,73 @@
+{
+  "about": "The full check: a clean file, a wrong hash, and an edited file (a note, not an error).",
+  "root": {
+    "files": {
+      "runs/minimal.pbr": "read/results/minimal/file.pbr",
+      "runs/bad.pbr": "read/container/bad-hash/file.pbr",
+      "runs/edited.pbr": "read/container/edited/file.pbr"
+    }
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "check",
+        "query": {
+          "path": "runs/minimal.pbr"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "ok": true,
+          "problems": []
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "check",
+        "query": {
+          "path": "runs/bad.pbr"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "ok": false,
+          "problems": [
+            {
+              "level": "error",
+              "code": "hash",
+              "part": "tables/main.csv",
+              "message": "@any"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "check",
+        "query": {
+          "path": "runs/edited.pbr"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "ok": true,
+          "problems": [
+            {
+              "level": "note",
+              "code": "edited",
+              "message": "@any"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

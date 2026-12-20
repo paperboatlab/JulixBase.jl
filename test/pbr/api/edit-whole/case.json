@@ -1,0 +1,100 @@
+{
+  "about": "An edit that replaces more than half of a table keeps the table whole (write/edit-whole).",
+  "service": {
+    "via": "paperboatd 0.9.0",
+    "by": "cyyth@selkie"
+  },
+  "root": {
+    "write": true,
+    "files": {
+      "runs/step.pbr": "write/edit-whole/source.pbr"
+    }
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "edit",
+        "query": {
+          "path": "runs/step.pbr"
+        },
+        "headers": {
+          "If-Match": "\"sha256:454e8db473985c4cb95a22a1e2adb917f70144e65318a8a172a3adf275397c14\"",
+          "Paperboat-Pbr": "0"
+        },
+        "body": {
+          "app": "articula",
+          "app_version": "0.9.0",
+          "summary": "Doubled x",
+          "ops": [
+            {
+              "op": "set",
+              "table": "main",
+              "column": "x",
+              "rows": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "values": [
+                0.0,
+                0.5,
+                2.0,
+                4.5,
+                80.0,
+                12.5
+              ]
+            },
+            {
+              "op": "clear",
+              "table": "main",
+              "column": "v",
+              "rows": [
+                0
+              ]
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "ETag": "\"sha256:c746f4f8aa509d21590bf5608bd667061316c30eaaf08b488989fab0a458d8c9\""
+        },
+        "json": "@any"
+      },
+      "clock": "2026-12-14T15:20:41Z"
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "manifest",
+        "query": {
+          "path": "runs/step.pbr",
+          "as": "toml"
+        }
+      },
+      "response": {
+        "status": 200,
+        "file": "write/edit-whole/folder/manifest.toml"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "part",
+        "query": {
+          "path": "runs/step.pbr",
+          "part": "edits/1/tables/main.csv"
+        }
+      },
+      "response": {
+        "status": 200,
+        "file": "write/edit-whole/folder/edits/1/tables/main.csv"
+      }
+    }
+  ]
+}

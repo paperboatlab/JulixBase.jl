@@ -1,0 +1,121 @@
+{
+  "about": "find lists the heads of the .pbr files in a folder, newest first, filtered.",
+  "root": {
+    "files": {
+      "runs/a.pbr": "read/results/minimal/file.pbr",
+      "runs/b.pbr": "read/container/edited/file.pbr",
+      "notes/c.pbr": "read/results/made-of/file.pbr",
+      "runs/readme.txt": {
+        "text": "not a pbr\n"
+      }
+    }
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "find",
+        "query": {
+          "dir": "runs",
+          "kind": "results"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "files": [
+            {
+              "path": "runs/a.pbr",
+              "form": "zip",
+              "kind": "results",
+              "label": "Paperboat results",
+              "icon": "file-results",
+              "state": "complete",
+              "created": "2026-12-09T14:42:09Z",
+              "version": "1.0",
+              "kind_version": "1.0",
+              "origin": {
+                "app": "simplicial",
+                "app_version": "0.4.1"
+              },
+              "opens": "@any",
+              "edited": false,
+              "edits": {
+                "marks": 0,
+                "data": 0
+              },
+              "etag": "sha256:dcf4b095651b3757203471fd2906fce405f3f11f4de4327e1ee73049b29037ce",
+              "bytes": 808
+            },
+            {
+              "path": "runs/b.pbr",
+              "form": "zip",
+              "kind": "results",
+              "label": "Paperboat results",
+              "icon": "file-results",
+              "title": "Spike removed",
+              "state": "complete",
+              "created": "2026-12-09T14:42:09Z",
+              "version": "1.1",
+              "kind_version": "1.0",
+              "origin": {
+                "app": "simplicial",
+                "app_version": "0.4.1"
+              },
+              "opens": "@any",
+              "edited": true,
+              "edits": {
+                "marks": 2,
+                "data": 1
+              },
+              "etag": "sha256:ea92cf995b5147b13b7e902783c5347d594e6ebf05da77e5bad5673f04a67098",
+              "bytes": 3364
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "find",
+        "query": {
+          "dir": "",
+          "edited": "true",
+          "deep": "true"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "files": [
+            {
+              "path": "runs/b.pbr",
+              "form": "zip",
+              "kind": "results",
+              "label": "Paperboat results",
+              "icon": "file-results",
+              "title": "Spike removed",
+              "state": "complete",
+              "created": "2026-12-09T14:42:09Z",
+              "version": "1.1",
+              "kind_version": "1.0",
+              "origin": {
+                "app": "simplicial",
+                "app_version": "0.4.1"
+              },
+              "opens": "@any",
+              "edited": true,
+              "edits": {
+                "marks": 2,
+                "data": 1
+              },
+              "etag": "sha256:ea92cf995b5147b13b7e902783c5347d594e6ebf05da77e5bad5673f04a67098",
+              "bytes": 3364
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

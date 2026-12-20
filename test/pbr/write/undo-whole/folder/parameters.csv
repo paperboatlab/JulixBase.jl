@@ -1,0 +1,2 @@
+kind,name,value,type,unit,path,description
+parameter,k,2,f64,N/m,spring.k,
