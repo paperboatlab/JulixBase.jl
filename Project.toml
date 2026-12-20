@@ -20,6 +20,7 @@ p7zip_jll = "3f19e933-33d8-53b3-aaab-bd5110c3b7a0"
 [weakdeps]
 JulixPlot = "a0581f93-fa5f-40d4-84b8-c56ea884187e"
 SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
+TimeSeries = "9e3dc215-6440-5c97-bce1-76c03772f85e"
 
 [sources]
 JulixPlot = {rev = "d7426c1c3104eb1ee28faadf6499cebfb0f0fe87", url = "https://github.com/paperboatlab/JulixPlot.jl"}
@@ -27,11 +28,13 @@ JulixPlot = {rev = "d7426c1c3104eb1ee28faadf6499cebfb0f0fe87", url = "https://gi
 [extensions]
 JulixBaseJulixPlotExt = "JulixPlot"
 JulixBaseSciMLBaseExt = "SciMLBase"
+JulixBaseTimeSeriesExt = "TimeSeries"
 
 [compat]
 Aqua = "0.8"
 Artifacts = "1"
 Base64 = "1"
+DataFrames = "1"
 Dates = "1"
 Downloads = "1"
 JSON3 = "1"
@@ -44,6 +47,7 @@ Sockets = "1"
 TOML = "1"
 Tables = "1"
 Test = "1.11"
+TimeSeries = "0.26"
 ZipArchives = "2"
 julia = "1.11"
 p7zip_jll = "17"
@@ -51,9 +55,11 @@ p7zip_jll = "17"
 [extras]
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
 Base64 = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
+DataFrames = "a93c6f00-e57d-5684-b7b6-d8193f3e46c0"
 JulixPlot = "a0581f93-fa5f-40d4-84b8-c56ea884187e"
 SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+TimeSeries = "9e3dc215-6440-5c97-bce1-76c03772f85e"
 
 [targets]
-test = ["Aqua", "Base64", "JulixPlot", "SciMLBase", "Test"]
+test = ["Aqua", "Base64", "DataFrames", "JulixPlot", "SciMLBase", "Test", "TimeSeries"]

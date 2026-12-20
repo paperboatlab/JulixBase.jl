@@ -704,23 +704,27 @@ end
 
 Tables.istable(::Type{<:Series}) = true
 Tables.columnaccess(::Type{<:Series}) = true
-function Tables.columns(s::Series)
+
+# Labels and channel views in row-major sample order, shared by the table and optional adapters.
+function _series_channels(s::Series)
     if ndims(s.value) == 1
-        col = s.labels === nothing ? :value : Symbol(s.labels[1])
-        return NamedTuple{(:t, col)}((s.t, s.value))
+        names = s.labels === nothing ? ("value",) : s.labels
+        columns = (s.value,)
     elseif ndims(s.value) == 2
         m = size(s.value, 2)
         base = isempty(s.name) ? "value" : s.name
-        names = s.labels === nothing ? Tuple(Symbol("$base[$j]") for j in 1:m) : Tuple(Symbol.(s.labels))
-        return NamedTuple{(:t, names...)}((s.t, (view(s.value, :, j) for j in 1:m)...))
+        names = s.labels === nothing ? ["$base[$j]" for j in 1:m] : s.labels
+        columns = (view(s.value, :, j) for j in 1:m)
     else
         r, c = size(s.value, 2), size(s.value, 3)
         base = isempty(s.name) ? "value" : s.name
-        names = if s.labels === nothing
-            Tuple(Symbol("$base[$i,$j]") for i in 1:r for j in 1:c)
-        else
-            Tuple(Symbol.(s.labels))
-        end
-        return NamedTuple{(:t, names...)}((s.t, (view(s.value, :, i, j) for i in 1:r for j in 1:c)...))
+        names = s.labels === nothing ? ["$base[$i,$j]" for i in 1:r for j in 1:c] : s.labels
+        columns = (view(s.value, :, i, j) for i in 1:r for j in 1:c)
     end
+    names, columns
+end
+
+function Tables.columns(s::Series)
+    names, columns = _series_channels(s)
+    NamedTuple{(:t, Symbol.(names)...)}((s.t, columns...))
 end
