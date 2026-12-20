@@ -115,9 +115,9 @@ function findtime(s::Series, t::Real; nearest::Bool = false, atol::Real = 0.0, s
     n = length(ts)
     (n == 0 || isnan(tf)) && return nothing
 
-    k = searchsortedfirst(ts, tf)
+    k = searchsortedfirst(ts, tf; lt = <)
     if k <= n && ts[k] == tf
-        return side === :left ? k : searchsortedlast(ts, tf)
+        return side === :left ? k : searchsortedlast(ts, tf; lt = <)
     end
     (!nearest && atol_f == 0.0) && return nothing
 
@@ -133,7 +133,7 @@ function findtime(s::Series, t::Real; nearest::Bool = false, atol::Real = 0.0, s
     if atol_f > 0.0 && !(abs(cand_t - tf) <= atol_f)
         return nothing
     end
-    return side === :left ? searchsortedfirst(ts, cand_t) : searchsortedlast(ts, cand_t)
+    return side === :left ? searchsortedfirst(ts, cand_t; lt = <) : searchsortedlast(ts, cand_t; lt = <)
 end
 
 # ---- sample packing & left-limit evaluation helpers ----
@@ -202,7 +202,7 @@ _eval_at_index(s::Series, k::Int, interp::Symbol) =
 # Left-limit evaluation lim_{τ -> t⁻} s(τ) used when resampling onto an equal-time event pair [..., t, t, ...].
 function _eval_series_left(s::Series, tf::Float64, interp::Symbol, before::Symbol, after::Symbol)
     ts = s.t
-    r = searchsorted(ts, tf)
+    r = searchsorted(ts, tf; lt = <)
     if isempty(r)
         return _eval_series(s, tf, interp, before, after)
     elseif length(r) >= 2
@@ -234,8 +234,8 @@ function window(s::Series, t1::Real, t2::Real; exact::Bool = false, before::Symb
     after in SERIES_EXTRAPOLATIONS ||
         throw(ArgumentError("after must be :hold, :zero, :extrapolate, or :repeat, got $(repr(after))"))
 
-    i_start = searchsortedfirst(s.t, t1f)
-    i_stop = searchsortedlast(s.t, t2f)
+    i_start = searchsortedfirst(s.t, t1f; lt = <)
+    i_stop = searchsortedlast(s.t, t2f; lt = <)
     evs = Event[e for e in s.events if t1f <= e.t <= t2f]
 
     if !exact
@@ -320,7 +320,7 @@ function _resample_with_dt(s::Series, ts::Vector{Float64}, interp::Symbol, befor
         if m == 1
             samples[i] = _eval_series(s, t_cur, interp, before, after)
         else
-            r = searchsorted(s.t, t_cur)
+            r = searchsorted(s.t, t_cur; lt = <)
             if length(r) == m
                 for off in 0:(m - 1)
                     samples[i + off] = _eval_at_index(s, first(r) + off, interp)
@@ -386,7 +386,9 @@ end
 function _time_multiplicities(t::Vector{Float64})
     counts = OrderedDict{Float64, Int}()
     for x in t
-        counts[x] = get(counts, x, 0) + 1
+        # Dict uses isequal, which distinguishes the signs of zero.
+        key = iszero(x) ? 0.0 : x
+        counts[key] = get(counts, key, 0) + 1
     end
     counts
 end

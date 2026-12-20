@@ -579,14 +579,33 @@ end
     @test_throws ArgumentError s_d1 .+ s_d2
 end
 
+@testset "Signed zero is one time in Series operations" begin
+    for z in (-0.0, 0.0)
+        s = Series([-1, z, z, 1], [1, 2, 4, 8])
+        other = Series([-1, -z, 1], [10, 20, 30])
+        @test findtime(s, -z; side = :left) == 2
+        @test findtime(s, -z) == 3
+        @test window(s, -z, -z).value == [2, 4]
+        @test resample(s, [-z]).value == [4]
+        @test resample(s, [-z, -z]).value == [2, 4]
+        @test resample(s, [-z, -z, -z]).value == [2, 2, 4]
+        a, b = synchronize(s, other; on = :union)
+        @test a.t == b.t == [-1, 0, 0, 1]
+        @test a.value == [1, 2, 4, 8] && b.value == [10, 20, 20, 30]
+        a, b = synchronize(s, other; on = :intersect)
+        @test a.t == b.t == [-1, 0, 1]
+        @test a.value == [1, 4, 8] && b.value == [10, 20, 30]
+    end
+end
+
 @testset "Bit-for-bit s(t) against table_at" begin
-    # Exact translation of simplicial engine/core/src/system.cpp::table_at
+    # Series path of the shared toolkit lookup, with held endpoints.
     function cpp_table_at(ts::Vector{Float64}, vs::Vector{Float64}, interp::Symbol, t::Float64)
         isempty(ts) && return 0.0
-        !(t > ts[1]) && return vs[1]
+        (isnan(t) || t < ts[1]) && return vs[1]
         t >= ts[end] && return vs[end]
-        k = searchsortedlast(ts, t)
-        interp === :hold && return vs[k]
+        k = searchsortedlast(ts, t; lt = <)
+        (interp === :hold || t == ts[k]) && return vs[k]
         vs[k] + (t - ts[k]) * (vs[k + 1] - vs[k]) / (ts[k + 1] - ts[k])
     end
 
