@@ -9,7 +9,7 @@ const PB_STATES, PB_INPUTS, PB_OUTPUTS, PB_PARAMETERS, PB_DISCRETE, PB_EVENTS = 
 const PB_KIND_ODE, PB_KIND_LINEAR = 0, 1
 const PB_STATUS = Dict(-1 => "a value that doesn't fit", -2 => "not in a state for that", -3 => "not found",
                        -4 => "failed", -5 => "not supported")
-const ABIS = (1, 2)  # the station ABIs this package runs
+const ABIS = (1, 2, 3)  # ABI 3 keeps the ABI 2 calls used here and adds an optional data call
 
 """The station's module said no: its status and message (`pb_error`)."""
 struct StationError <: Exception
@@ -102,7 +102,7 @@ function read_pst(path::AbstractString)
     wasm === nothing && throw(StationError("$path: its module $(m[:path]) isn't among its files"))
     bytes2hex(SHA.sha256(wasm)) == m[:sha256] || throw(StationError("$path: its module doesn't match PACKAGE.json's sha256"))
     abi = Int(m[:abi])
-    abi in ABIS || throw(StationError("$path: its module is for station ABI $abi; this JulixBase runs ABI $(join(ABIS, " and "))"))
+    abi in ABIS || throw(StationError("$path: its module is for station ABI $abi; this JulixBase runs ABI $(join(ABIS, ", ", " and "))"))
     haskey(files, "descriptor.toml") || throw(StationError("$path has no descriptor.toml"))
     (; bytes, meta, files, wasm, abi, descriptor = String(files["descriptor.toml"]))
 end
@@ -121,6 +121,7 @@ function load_station(path::AbstractString)
         inst = Instance(m)
         abi = i32(inst, "pb_abi")
         abi in ABIS || throw(StationError("$path: its module says ABI $abi"))
+        abi == pst.abi || throw(StationError("$path: PACKAGE.json declares ABI $(pst.abi), but its module says ABI $abi"))
         st = Station(full, String(get(pst.meta, :name, splitext(basename(full))[1])), String(get(pst.meta, :version, "")),
                      sha, m.sha256, abi, pst.descriptor, object_types(pst.descriptor), inst, Int32[], ReentrantLock())
         inside(st) do inst
