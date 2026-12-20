@@ -477,17 +477,20 @@ end
     value < 0 ? -rounded : rounded
 end
 
-function _interp_elem(x, y, a::Float64, b::Float64, t::Float64)
+@inline function _interp_elem(x, y, a::Float64, b::Float64, t::Float64, after::Bool)
     (x === missing || y === missing) && return missing
     if x isa AbstractString || y isa AbstractString
-        op = t > b ? "extrapolation" : "interpolation"
+        op = after ? "extrapolation" : "interpolation"
         throw(ArgumentError("linear $op is not supported for String series; use interpolation = :hold or :none"))
     end
     y0, y1 = Float64(x), Float64(y)
     span = b - a
-    after = t > b
     result = (after ? y1 : y0) + (t - (after ? b : a)) * (y1 - y0) / span
-    isfinite(result) && isfinite(span) && return result
+    (isfinite(result) & isfinite(span)) && return result
+    _linear_nonfinite(a, b, y0, y1, t, span, result)
+end
+
+@noinline function _linear_nonfinite(a, b, y0, y1, t, span, result)
     if isfinite(a) && isfinite(b) && isfinite(t)
         isfinite(y0) && isfinite(y1) && return _large_linear(a, b, y0, y1, t)
         if isinf(span) && a < t < b
@@ -498,12 +501,12 @@ function _interp_elem(x, y, a::Float64, b::Float64, t::Float64)
     result
 end
 
-_interp_sample(v::AbstractVector, i::Int, a, b, t) =
-    _interp_elem(v[i], v[i + 1], a, b, t)
-_interp_sample(v::AbstractMatrix, i::Int, a, b, t) =
-    [_interp_elem(v[i, j], v[i + 1, j], a, b, t) for j in axes(v, 2)]
-_interp_sample(v::AbstractArray{<:Any, 3}, i::Int, a, b, t) =
-    [_interp_elem(v[i, r, c], v[i + 1, r, c], a, b, t) for r in axes(v, 2), c in axes(v, 3)]
+@inline _interp_sample(v::AbstractVector, i::Int, a, b, t, after = false) =
+    _interp_elem(v[i], v[i + 1], a, b, t, after)
+_interp_sample(v::AbstractMatrix, i::Int, a, b, t, after = false) =
+    [_interp_elem(v[i, j], v[i + 1, j], a, b, t, after) for j in axes(v, 2)]
+_interp_sample(v::AbstractArray{<:Any, 3}, i::Int, a, b, t, after = false) =
+    [_interp_elem(v[i, r, c], v[i + 1, r, c], a, b, t, after) for r in axes(v, 2), c in axes(v, 3)]
 
 function _as_linear_elem(x)
     x === missing && return missing
@@ -630,7 +633,7 @@ function _eval_series(s::Series, t::Real, interp::Symbol, before::Symbol, after:
             return _zero_sample(s.value, is_linear)
         elseif after === :extrapolate
             if is_linear && n >= 2 && ts[n] > ts[n - 1]
-                return _interp_sample(s.value, n - 1, ts[n - 1], ts[n], tf)
+                return _interp_sample(s.value, n - 1, ts[n - 1], ts[n], tf, true)
             end
             return is_linear ? _as_linear_sample(s.value, n) : _sample_at(s.value, n)
         else  # :repeat
