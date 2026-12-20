@@ -523,7 +523,15 @@ end
 function _wrap_time(tf::Float64, t_first::Float64, t_last::Float64)
     isfinite(tf) || throw(ArgumentError("cannot wrap non-finite time $tf with :repeat"))
     span = t_last - t_first
-    w = t_first + mod(tf - t_first, span)
+    offset = tf - t_first
+    # Keep ordinary rounding. For overflowing differences, reduce the exact
+    # dyadic times before rounding back to a sample time.
+    w = if (isinf(offset) || isinf(span)) && isfinite(t_first) && isfinite(t_last)
+        a = Rational{BigInt}(t_first)
+        Float64(a + mod(Rational{BigInt}(tf) - a, Rational{BigInt}(t_last) - a))
+    else
+        t_first + mod(offset, span)
+    end
     w >= t_last ? t_first : w
 end
 
@@ -568,7 +576,7 @@ function (s::Series)(t::Real; before::Symbol = :hold, after::Symbol = :hold)
                 return missing
             end
         end
-        k = searchsortedlast(ts, tf)
+        k = searchsortedlast(ts, tf; lt = <)
         return (k >= 1 && ts[k] == tf) ? _sample_at(s.value, k) : missing
     end
 
@@ -608,20 +616,20 @@ function (s::Series)(t::Real; before::Symbol = :hold, after::Symbol = :hold)
         end
     end
 
-    if tf == t_first
-        return is_linear ? _as_linear_sample(s.value, 1) : _sample_at(s.value, 1)
-    elseif tf == t_last
-        return is_linear ? _as_linear_sample(s.value, n) : _sample_at(s.value, n)
-    end
-
-    k = searchsortedlast(ts, tf)
+    # Numeric order treats both signs of zero as one event time.
+    k = searchsortedlast(ts, tf; lt = <)
     if !is_linear
         return _sample_at(s.value, k)
     end
     if tf == ts[k]
         return _as_linear_sample(s.value, k)
     end
-    return _interp_sample(s.value, k, k + 1, tf - ts[k], ts[k + 1] - ts[k])
+    dt = ts[k + 1] - ts[k]
+    if isinf(dt) && isfinite(ts[k]) && isfinite(ts[k + 1])
+        fraction = (tf / 2 - ts[k] / 2) / (ts[k + 1] / 2 - ts[k] / 2)
+        return _interp_sample(s.value, k, k + 1, fraction, 1.0)
+    end
+    return _interp_sample(s.value, k, k + 1, tf - ts[k], dt)
 end
 
 # ---- timeinfo, isuniform, show ----
