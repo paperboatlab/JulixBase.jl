@@ -341,6 +341,20 @@ end
     @test cols.t === s.t && cols.value === s.value
     s_rt = Series(cols; name = "u")
     @test s_rt == s
+    @test size(s_rt.value) == (3,)
+    @test isequal(s_rt.value, s.value)
+
+    # Indexed headers distinguish singleton vector and matrix samples from scalars.
+    for shape in ((3, 1), (3, 1, 1)), name in ("", "u")
+        values = reshape([1.0, -0.0, 3.0], shape)
+        table = Tables.columns(Series(s.t, values; name))
+        restored = Series(table)
+        @test size(restored.value) == shape
+        @test isequal(restored.value, values)
+        @test restored.name == name
+        @test restored.t == s.t
+        @test Series(table; value = last(keys(table))).value == vec(values)
+    end
 
     # Scalar with explicit label
     sl = Series([0.0, 1.0], [4.0, 5.0]; name = "u", labels = ["voltage"])
@@ -360,6 +374,7 @@ end
     cvl = Tables.columns(svl)
     @test Tables.columnnames(cvl) == (:t, :x, :v, :a)
     svl_rt = Series(cvl; name = "state")
+    @test size(svl_rt.value) == (2, 3)
     @test svl_rt.labels == ["x", "v", "a"] && svl_rt.value == svl.value
 
     # Matrix series (N×r×c) -> row-major name[i,j] columns and round trip back to 3D Array
