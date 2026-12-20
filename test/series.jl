@@ -37,6 +37,12 @@ using Dates: Date, DateTime
         @test held(nextfloat(q); before = :repeat, after = :repeat) == 2
         @test Series([a, b], [0, 1]; interpolation = :hold)(q; before = :repeat, after = :repeat) == 0
     end
+    # q + a is exactly halfway between two times. Subtracting the small
+    # right endpoint selects the upper one, which is an event here.
+    a, q = -1.75h, nextfloat(h/2)
+    knot = nextfloat(-1.25h)
+    boundary = Series([a, knot, knot, -1.0], [1, 2, 4, 8]; interpolation = :hold)
+    @test boundary(q; after = :repeat) == 4
     wide = Series([-h, h], [0, 1])
     @test wide(0) === 0.5
     @test wide(1.5h; after = :repeat) === 0.25

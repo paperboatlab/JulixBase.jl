@@ -527,7 +527,13 @@ function _wrap_time(tf::Float64, t_first::Float64, t_last::Float64)
     # dyadic times before rounding back to a sample time.
     w = if (isinf(offset) || isinf(span)) && isfinite(t_first) && isfinite(t_last)
         a = Rational{BigInt}(t_first)
-        Float64(a + mod(Rational{BigInt}(tf) - a, Rational{BigInt}(t_last) - a))
+        wrapped = a + mod(Rational{BigInt}(tf) - a, Rational{BigInt}(t_last) - a)
+        # Round the integer significand once. Converting a large rational via
+        # BigFloat can discard a low bit that decides a halfway case.
+        n = numerator(wrapped)
+        shift = max(0, ndigits(n; base = 2) - precision(Float64))
+        significand = div(n, big(1) << shift, RoundNearest)
+        ldexp(Float64(significand), shift - trailing_zeros(denominator(wrapped)))
     else
         t_first + mod(offset, span)
     end
