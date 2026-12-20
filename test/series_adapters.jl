@@ -67,13 +67,20 @@ end
     @test isequal(restored.voltage, df.voltage)
     @test isequal(Series(restored; labels = ["voltage"]), s)
 
-    for shape in ((3,), (3, 2), (3, 2, 2))
+    for shape in ((3,), (3, 1), (3, 1, 1), (3, 2), (3, 2, 2))
         value = reshape(1:prod(shape), shape)
         s = Series(df.seconds, value; name = length(shape) == 1 ? "" : "signal")
         restored = Series(DataFrame(s))
         @test size(restored) == shape
+        @test isequal(restored.value, value)
         @test isequal(restored, s)
     end
+
+    labeled = Series(df.seconds, [1.0 2.0; 3.0 -0.0; 4.0 5.0]; labels = ["x", "y"])
+    restored = Series(DataFrame(labeled))
+    @test size(restored.value) == (3, 2)
+    @test isequal(restored.value, labeled.value)
+    @test restored.labels == labeled.labels
 end
 
 function series_scene_axis(fig)
