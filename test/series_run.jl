@@ -57,3 +57,26 @@ end
         @test message(() -> played_series(graph, Dict("b" => [1.0]), dir)) == "From series b: data[\"b\"] is a Vector{Float64}, not a Series"
     end
 end
+
+# The whole way, on a station CI builds (stations.jl; a module of station ABI 3): pb_run_data on every platform
+HAVE_STATIONS && @testset "From series: a run plays the block's file and a session series alike" begin
+    mktempdir() do dir
+        u = Series([0.0, 0.3, 0.3, 1.0], [0.0, 1.0, -1.0, 1 / 3]; name = "u", interpolation = :hold)
+        save_results(joinpath(dir, "in.pbr"), u)
+        flow = joinpath(dir, "p.psf")
+        write(flow, """
+            {"paperboat":1,"station":{"name":"tank"},"flow":{
+              "nodes":[{"id":"src","type":"from_series","params":{"file":"in.pbr","signal":"u"}},
+                       {"id":"integ","type":"integrator","params":{}},
+                       {"id":"shown","type":"display","params":{}}],
+              "edges":[{"from":["src","y"],"to":["integ","u"]},{"from":["integ","y"],"to":["shown","in"]}]},
+             "run":{"duration":1.5,"dt":0.01,"solver":"rk45"}}
+            """)
+        st = Station(station_path("Tank"))
+        read_back, given = simulate(st, flow), simulate(st, flow; data = Dict("src" => u))
+        rows(r) = [(x.node, x.port, x.t, x.value) for x in r.records]
+        @test any(x -> x.value isa Float64 && !iszero(x.value), read_back.records)
+        @test isequal(rows(read_back), rows(given))
+        @test only(read_back.inputs).sha256 == "sha256:" * bytes2hex(SHA.sha256(read(joinpath(dir, "in.pbr"))))
+    end
+end
