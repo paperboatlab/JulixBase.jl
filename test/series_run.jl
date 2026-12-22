@@ -137,3 +137,24 @@ using Dates: DateTime
         end
     end
 end
+
+# The whole way for To series, on a station CI builds: the module records, the host names the series and writes the file
+HAVE_STATIONS && @testset "To series: a run's recording by its name, and its file" begin
+    mktempdir() do dir
+        flow = joinpath(dir, "p.psf")
+        write(flow, """
+            {"paperboat":1,"station":{"name":"tank"},"flow":{
+              "nodes":[{"id":"one","type":"constant","params":{"value":1}},
+                       {"id":"integ","type":"integrator","params":{}},
+                       {"id":"rec","type":"to_series","params":{"name":"level","unit":"m","file":"out/level.pbr"}}],
+              "edges":[{"from":["one","y"],"to":["integ","u"]},{"from":["integ","y"],"to":["rec","u"]}]},
+             "run":{"duration":1.0,"dt":0.01,"solver":"rk4"}}
+            """)
+        r = simulate(Station(station_path("Tank")), flow)
+        @test collect(keys(recorded(r))) == ["level"]
+        @test r.level.unit == "m" && length(r.level.t) == 101 && r.level.value[end] ≈ 1.0
+        written = load_results(joinpath(dir, "out", "level.pbr"))["level"]
+        bits(x) = reinterpret.(UInt64, x)
+        @test bits(written.t) == bits(r.level.t) && bits(written.value) == bits(r.level.value)
+    end
+end
