@@ -790,7 +790,7 @@ function _write_results_service(sock::AbstractString, path::AbstractString, m_in
             end
             entry["sha256"] = "sha256:" * bytes2hex(SHA.sha256(bytes))
             entry["bytes"] = length(bytes)
-            if is_plain_text(bytes) && copied_total + length(bytes) <= copy_limit
+            if (row_get(s, "whole") === true || is_plain_text(bytes)) && copied_total + length(bytes) <= copy_limit
                 dest = something(copied_opt, source_copy(src_path))
                 entry["copied"] = dest
                 copied_total += length(bytes)
@@ -1243,6 +1243,35 @@ end
 
 time_text(t::DateTime) = PbrTime(format_time(t))
 
+# A session series a From series block played, as a small results file of its own: what the run's [[source]] copies
+function series_file_bytes(s::Series)
+    mktempdir() do dir
+        file = joinpath(dir, "series.pbr")
+        withenv(() -> save_results(file, s), "PAPERBOAT_PBR" => nothing)  # a scratch file, outside any lease's project
+        read(file)
+    end
+end
+
+# What a flow's From series blocks played (`[[source]]`, role data): a file by its path, hash and size; a session
+# series also copied into the results, so the run can be made again. `(entry, bytes)`; `bytes` nothing for a file.
+function played_sources(r, target)
+    r isa FlowRun || return []
+    out = []
+    for p in r.inputs
+        if p.series === nothing
+            entry = TomlTable("path" => source_path(p.file, target), "role" => "data", "sha256" => p.sha256, "bytes" => p.bytes)
+            any(o -> o[1]["path"] == entry["path"], out) || push!(out, (entry, nothing))  # two blocks read one file
+        else
+            name = "data/$(p.node).pbr"
+            bytes = series_file_bytes(p.series)
+            entry = TomlTable("path" => name, "role" => "data", "sha256" => "sha256:" * bytes2hex(SHA.sha256(bytes)),
+                              "bytes" => length(bytes))
+            push!(out, (entry, bytes))
+        end
+    end
+    out
+end
+
 """
     save_results(path, r::StationResult; title, description, sources, manifest, copy_limit, form = :zip)
 
@@ -1304,6 +1333,14 @@ function save_results(path::AbstractString, r::StationResult; title = nothing, d
             (name == module_path || name == "PACKAGE.json" || !isvalid(String, data)) && continue
             push!(all_sources, (path = "$rel_st/$name", data = data, role = "station", copied = copy_path("$rel_st/$name")))
         end
+        for (entry, bytes) in played_sources(r, path)
+            if bytes === nothing
+                push!(m["source"], entry)
+            else
+                name = entry["path"]
+                push!(all_sources, (path = name, data = bytes, role = "data", copied = copy_path(name), whole = true))
+            end
+        end
         tables_cols = OrderedDict{String, OrderedDict{String, Any}}(t.id => t.columns for t in tables)
         log_rows = isempty(r.messages) ? nothing :
             [(wall = floor(r.finished, Dates.Millisecond), t = nothing, level = "info", source = "station", text = msg) for msg in r.messages]
@@ -1322,6 +1359,14 @@ function save_results(path::AbstractString, r::StationResult; title = nothing, d
                         copied = something(row_get(s, "copied"), copy_path(p)))
         end
         station_sources!(w, st, path)
+        for (entry, bytes) in played_sources(r, path)
+            push!(get!(() -> Any[], w.manifest, "source"), entry)
+            if bytes !== nothing && w.copied + length(bytes) <= w.copy_limit
+                entry["copied"] = copy_path(entry["path"])
+                w.copied += length(bytes)
+                add_part!(w.w, entry["copied"], bytes; type = media_type(entry["path"]), role = "source")
+            end
+        end
         for t in tables
             write_table!(w, t.id, t.columns)
         end

@@ -7,6 +7,7 @@ const PB_TABLE_LINEAR, PB_TABLE_HOLD = 0, 1
 const PB_RECORD_NUMBER, PB_RECORD_VECTOR, PB_RECORD_TEXT = 0, 1, 2
 const PB_RECORD_INDEX = 0x100
 const PB_NONE = typemax(UInt32)
+const PB_SERIES_ABI = 3  # pb_run_data
 const RUN_SOLVERS = ("rk4", "rk45", "rk2", "euler", "discrete", "cvode", "ida")
 
 """What a station's run gave. `r.guaranteed` is false when a Julia callback fed its inputs."""
@@ -63,6 +64,7 @@ struct FlowRun <: StationResult
     settings::Dict{String, Any}
     started::DateTime
     finished::DateTime
+    inputs::Vector{Any}  # what its From series blocks played, in the flow's order (`PlayedSeries`)
 end
 
 series_name(node, port) = isempty(port) ? node : "$node.$port"
@@ -241,6 +243,130 @@ function collect_messages!(out, inst, run)
     out
 end
 
+# What a From series block is given: the samples `pb_run_data` takes (rows of `columns` values, row-major), and where
+# they came from: the file read (`file`, its bytes' count and hash), or a session series (`series`).
+struct PlayedSeries
+    node::String
+    signal::String
+    times::Vector{Float64}
+    values::Vector{Float64}
+    columns::Int
+    interpolation::Int
+    file::String
+    bytes::Int
+    sha256::String
+    series::Union{Nothing, Series}
+end
+
+# A series' samples as the module takes them: a row per time, a matrix sample's elements row-major
+function series_rows(s::Series)
+    s.interpolation === :none && throw(ArgumentError("holds samples only (interpolation :none)"))
+    isempty(s.t) && throw(ArgumentError("has no samples"))
+    n = length(s.t)
+    v = s.value
+    size(v, 1) == n || throw(DimensionMismatch("has $(length(s.t)) times and $(size(v, 1)) samples"))
+    columns = length(v) ÷ n
+    columns > 0 || throw(ArgumentError("has no samples"))
+    values = Vector{Float64}(undef, n * columns)
+    across = ndims(v) == 1 ? () : reverse(size(v)[2:end])  # the last index runs fastest
+    at = 0
+    for row in 1:n, i in CartesianIndices(across)
+        x = ndims(v) == 1 ? v[row] : v[row, reverse(Tuple(i))...]
+        x isa Real || throw(ArgumentError("has a missing value or one that is no number"))
+        values[at += 1] = Float64(x)
+    end
+    values, columns, s.interpolation === :hold ? PB_TABLE_HOLD : PB_TABLE_LINEAR
+end
+
+# A results file's bytes, or a folder's manifest and then its other files in their names' order (as the hosts hash it)
+function container_bytes(path)
+    isdir(path) || return read(path)
+    parts = String[]
+    for (root, dirs, files) in walkdir(path)
+        for name in [dirs; files]
+            islink(joinpath(root, name)) && throw(ArgumentError("holds a symbolic link"))
+        end
+        append!(parts, (replace(relpath(joinpath(root, f), path), '\\' => '/') for f in files))
+    end
+    sort!(parts)
+    bytes = read(joinpath(path, "manifest.toml"))
+    for part in parts
+        part == "manifest.toml" || append!(bytes, read(joinpath(path, part)))
+    end
+    bytes
+end
+
+function file_series(path, signal)
+    ispath(path) || throw(ArgumentError("is not there"))
+    bytes = container_bytes(path)
+    results = load_results(path)
+    haskey(results.signals, signal) || throw(ArgumentError("has no such signal"))
+    s = sampled(results[signal])
+    container_bytes(path) == bytes || throw(ArgumentError("changed while it was read"))  # the hash is of what is played
+    s, length(bytes), "sha256:" * bytes2hex(SHA.sha256(bytes))
+end
+
+# A signal at the rows that sampled it: its table may have rows where only its other signals were
+function sampled(s::Series)
+    across = ntuple(_ -> Colon(), ndims(s.value) - 1)
+    keep = Bool[!all(ismissing, view(s.value, row, across...)) for row in eachindex(s.t)]
+    all(keep) ? s : s[keep]
+end
+
+# What each From series block of the flow's graph plays: a session series of `data` (by the block's id), else its
+# file's signal, the file relative to `folder`
+function played_series(graph, data, folder)
+    given = Dict{String, Any}(string(k) => v for (k, v) in pairs(something(data, Dict{String, Any}())))
+    played = PlayedSeries[]
+    for node in (graph isa AbstractDict ? get(graph, "nodes", Any[]) : Any[])
+        get(node, "type", "") in ("from_series", "base/from_series") || continue
+        id = String(node["id"])
+        session = pop!(given, id, nothing)
+        get(node, "commented", false) === true && continue
+        params = get(node, "params", Dict{String, Any}())
+        file, signal = String(get(params, "file", "")), String(get(params, "signal", ""))
+        what = session === nothing ? "signal '$signal' of $(basename(file))" : "data[\"$id\"]"
+        try
+            if session === nothing
+                (isempty(file) || isempty(signal)) && continue  # the block says what it lacks
+                path = normpath(isabspath(file) ? file : joinpath(folder, file))
+                s, bytes, sha = file_series(path, signal)
+                values, columns, interpolation = series_rows(s)
+                push!(played, PlayedSeries(id, signal, s.t, values, columns, interpolation, path, bytes, sha, nothing))
+            else
+                session isa Series || throw(ArgumentError("is a $(typeof(session)), not a Series"))
+                values, columns, interpolation = series_rows(session)
+                push!(played, PlayedSeries(id, session.name, session.t, values, columns, interpolation, "", 0, "", session))
+            end
+        catch e
+            e isa Union{ArgumentError, DimensionMismatch, PbrError, SystemError, Base.IOError} || rethrow()
+            msg = e isa SystemError || e isa Base.IOError ? "cannot be read" : e.msg
+            throw(StationError("From series $id: $what $msg"))
+        end
+    end
+    isempty(given) || throw(ArgumentError("data: the flow has no From series block $(join(("\"$k\"" for k in sort!(collect(keys(given)))), ", "))"))
+    played
+end
+
+function give_series(st, inst, run, played)
+    isempty(played) && return
+    st.abi >= PB_SERIES_ABI ||
+        throw(StationError("From series needs a station of ABI $PB_SERIES_ABI or later; this one is ABI $(st.abi): build it again"))
+    for p in played
+        node, times, values = put(inst, p.node), put(inst, p.times), put(inst, p.values)
+        r = i32(inst, "pb_run_data", run, node, Int32(sizeof(p.node)), times, values, Int32(length(p.times)),
+                Int32(p.columns), Int32(p.interpolation))
+        free(inst, node); free(inst, times); free(inst, values)
+        try
+            station_status(st, r, "pb_run_data")
+        catch e
+            e isa StationError || rethrow()
+            from = p.series === nothing ? "signal '$(p.signal)' of $(basename(p.file))" : "data[\"$(p.node)\"]"
+            throw(StationError("From series $(p.node): $from: $(e.msg)"))
+        end
+    end
+end
+
 # A flow file read as Simplicial reads it: its graph, station and variables, and its run settings
 function flow_parts(st::Station, psf_text::String)
     if st.abi >= 2  # the module's own reading (pb_page_flow_start), the page's
@@ -265,12 +391,15 @@ function flow_parts(st::Station, psf_text::String)
 end
 
 """
-    simulate(st::StationSystem, psf; p, duration, dt, solver, rtol, atol, max_step) -> FlowRun
+    simulate(st::StationSystem, psf; p, data, duration, dt, solver, rtol, atol, max_step) -> FlowRun
 
 A flow file (`.psf`, its path or its text) run on the station by the engine in its module: the flow's own blocks
 (steps, controllers, the station's linked block) feed the station, so the run gives the same bits as Simplicial's.
 The flow's station object of `st`'s type takes `st`'s props, and `p` over them; the keywords override the flow's
 run settings.
+
+A From series block of the flow plays its file's signal, the file relative to the flow's folder; `data`
+(`Dict("from-1" => u)`, by the block's id) gives it a session [`Series`](@ref) instead.
 
 ```julia
 st = Station("stations/MotorMSDLumped.pst")
@@ -284,7 +413,7 @@ function simulate(s0::StationSystem, psf::AbstractString; p = nothing, kw...)
 end
 
 """
-    simulate(st::JulixBase.Station, psf; duration, dt, solver, rtol, atol, max_step) -> FlowRun
+    simulate(st::JulixBase.Station, psf; data, duration, dt, solver, rtol, atol, max_step) -> FlowRun
 
 A flow file run on a station's module with no system of the station's own, from `JulixBase.load_station(path)`: for a
 station whose descriptor lists no objects (built-in blocks only), or several types, which `Station(path)` can't make
@@ -296,7 +425,8 @@ simulate(st::Station, psf::AbstractString; kw...) = run_flow(st, "", Dict{String
 is_flow_path(psf::AbstractString) = !occursin('\n', psf) && ncodeunits(psf) < 1024 && isfile(psf)
 
 function run_flow(st::Station, type::String, props::Dict{String, Any}, psf::AbstractString; system = nothing,
-                  duration = nothing, dt = nothing, solver = nothing, rtol = nothing, atol = nothing, max_step = nothing)
+                  data = nothing, duration = nothing, dt = nothing, solver = nothing, rtol = nothing, atol = nothing,
+                  max_step = nothing)
     path = is_flow_path(psf)
     text_ = path ? read(psf, String) : String(psf)
     graph, station, variables, run = flow_parts(st, text_)
@@ -308,6 +438,7 @@ function run_flow(st::Station, type::String, props::Dict{String, Any}, psf::Abst
     end
     settings = run_settings(; duration, dt, solver, rtol, atol, max_step, base = run)
     args = map(x -> x === nothing ? "" : JSON3.write(x), (graph, station, variables, settings))
+    played = played_series(graph, data, path ? dirname(abspath(psf)) : pwd())
     records = Record[]
     series = Dict{String, Vector{Int}}()
     messages = String[]
@@ -322,6 +453,7 @@ function run_flow(st::Station, type::String, props::Dict{String, Any}, psf::Abst
         names = Dict{UInt32, String}()
         name(i) = i == PB_NONE ? "" : get!(() -> something(text(inst, i32(inst, "pb_run_name", run_, reinterpret(Int32, i))), ""), names, i)
         try
+            give_series(st, inst, run_, played)
             while true
                 status = i32(inst, "pb_run_step", run_, Int32(0), t)
                 status < 0 && (collect_messages!(messages, inst, run_); station_status(st, status, "pb_run_step"))
@@ -336,7 +468,7 @@ function run_flow(st::Station, type::String, props::Dict{String, Any}, psf::Abst
     end
     objects = station isa AbstractDict ? Vector{Any}(get(station, "objects", Any[])) : Any[]
     FlowRun(path ? String(psf) : "flow", records, series, true, messages, st, system, objects, text_, variables, settings,
-            started, Dates.now(Dates.UTC))
+            started, Dates.now(Dates.UTC), Any[played...])
 end
 
 # The records the last step sent: flat (node, port, kind, components, t, first, count), values and text in buffers
