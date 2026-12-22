@@ -50,7 +50,15 @@ end
         graph["nodes"][1]["params"]["signal"] = "w"
         @test message(() -> played_series(graph, nothing, dir)) == "From series a: signal 'w' of earlier.pbr has no such signal"
         graph["nodes"][1]["params"]["file"] = "gone.pbr"
-        @test message(() -> played_series(graph, nothing, dir)) == "From series a: signal 'w' of gone.pbr is not there"
+        @test message(() -> played_series(graph, nothing, dir)) == "From series a: the file gone.pbr is not there"
+        # only a regular file or a results folder is read: a device would never end
+        mkdir(joinpath(dir, "no.pbr"))
+        for file in (Sys.isunix() ? ["no.pbr", "/dev/zero"] : ["no.pbr"])
+            graph["nodes"][1]["params"]["file"] = file
+            @test message(() -> played_series(graph, nothing, dir)) ==
+                  "From series a: the file $(basename(file)) is not a results file"
+        end
+        graph["nodes"][1]["params"]["file"] = "gone.pbr"
         graph["nodes"][1]["commented"] = true
         @test isempty(played_series(graph, nothing, dir))
         @test_throws ArgumentError played_series(graph, Dict("c" => session), dir)
