@@ -22,7 +22,7 @@ jobs:
   stations:
     runs-on: ubuntu-24.04
     env:
-      SIMPLICIAL_COMMIT: 11ae9c5130fc6f7341ea61b3dc8f017210c0ae5e  # the From series block, simplicial#674
+      SIMPLICIAL_COMMIT: 097273fe73d3acfca3b02fb2a54f2d7292b530a7  # the From series block, simplicial#674
     steps:
       - uses: actions/checkout@v4
       - id: cache
