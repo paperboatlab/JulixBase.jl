@@ -358,14 +358,21 @@ function series_rows(s::Series)
     values, columns, s.interpolation === :hold ? PB_TABLE_HOLD : PB_TABLE_LINEAR
 end
 
+# Why a From series' file itself can't be played (not one of its signals): completes "the file u.pbr …"
+struct SeriesFileError <: Exception
+    msg::String
+end
+
 # A results file's bytes, or a folder's manifest and then its other files in their names' order (as the hosts hash it)
 function container_bytes(path)
     isdir(path) || return read(path)
     parts = String[]
     for (root, dirs, files) in walkdir(path)
         for name in [dirs; files]
-            islink(joinpath(root, name)) && throw(ArgumentError("holds a symbolic link"))
+            islink(joinpath(root, name)) && throw(SeriesFileError("holds a symbolic link"))
         end
+        # a pipe or a device, which may never end
+        all(f -> isfile(joinpath(root, f)), files) || throw(SeriesFileError("is not a results file"))
         append!(parts, (replace(relpath(joinpath(root, f), path), '\\' => '/') for f in files))
     end
     sort!(parts)
@@ -377,12 +384,15 @@ function container_bytes(path)
 end
 
 function file_series(path, signal)
-    ispath(path) || throw(ArgumentError("is not there"))
+    ispath(path) || throw(SeriesFileError("is not there"))
+    path = realpath(path)  # what is checked is what is opened
+    # only a regular file or a results folder is read: a device would never end
+    isfile(path) || isfile(joinpath(path, "manifest.toml")) || throw(SeriesFileError("is not a results file"))
     bytes = container_bytes(path)
     results = load_results(path)
     haskey(results.signals, signal) || throw(ArgumentError("has no such signal"))
     s = sampled(results[signal])
-    container_bytes(path) == bytes || throw(ArgumentError("changed while it was read"))  # the hash is of what is played
+    container_bytes(path) == bytes || throw(SeriesFileError("changed while it was read"))  # the hash is of what is played
     s, length(bytes), "sha256:" * bytes2hex(SHA.sha256(bytes))
 end
 
@@ -419,8 +429,11 @@ function played_series(graph, data, folder)
                 push!(played, PlayedSeries(id, session.name, session.t, values, columns, interpolation, "", 0, "", session))
             end
         catch e
-            e isa Union{ArgumentError, DimensionMismatch, PbrError, SystemError, Base.IOError} || rethrow()
-            msg = e isa SystemError || e isa Base.IOError ? "cannot be read" : e.msg
+            e isa Union{ArgumentError, DimensionMismatch, PbrError, SystemError, Base.IOError, SeriesFileError} || rethrow()
+            unread = e isa SystemError || e isa Base.IOError
+            msg = unread ? "cannot be read" : e.msg
+            # what is wrong with the file is said of the file, not of the signal
+            session === nothing && (unread || e isa SeriesFileError) && (what = "the file $(basename(file))")
             throw(StationError("From series $id: $what $msg"))
         end
     end
