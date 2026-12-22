@@ -27,7 +27,7 @@ export clear, clc, open_example
 export simulate, SimulationRequest, run_json
 export take_events, take_runs, reset_queues!
 export Station, StationSystem, StationError, WasmtimeError, rhs, output, matrices
-export StationResult, SystemRun, FlowRun, linearize, set_variable!
+export StationResult, SystemRun, FlowRun, recorded, linearize, set_variable!
 export Series, Event, ResultSeries, eachsample, timeinfo, isuniform
 export window, findtime, resample, synchronize, addevent, addevent!, deleteevent, deleteevent!, events
 export Results, load_results, save_results, PbrError, PbrRefused
