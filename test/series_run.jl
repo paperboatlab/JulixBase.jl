@@ -88,3 +88,73 @@ HAVE_STATIONS && @testset "From series: a run plays the block's file and a sessi
         @test only(read_back.inputs).sha256 == "sha256:" * bytes2hex(SHA.sha256(read(joinpath(dir, "in.pbr"))))
     end
 end
+
+# What a flow's To series blocks record (stage 14): the run's series of their names, and their files
+using JulixBase: Record, Recording, recording, name_recordings!, recorded_series, flow_layout, save_series_files, OrderedDict
+using Dates: DateTime
+
+@testset "To series: the recordings of a run" begin
+    heard = recording(Dict{String, Any}("node" => "n2", "name" => "w", "unit" => "rad/s", "interpolation" => "hold",
+                                        "file" => "runs/w.pbr"))
+    @test (heard.name, heard.unit, heard.interpolation, heard.shape, heard.labels) == ("w", "rad/s", :hold, Int[], nothing)
+    matrix = recording(Dict{String, Any}("node" => "n3", "name" => "R", "interpolation" => "linear", "shape" => Any[2, 2]))
+
+    records = [Record("scope", "u", 0.0, false, 1.0), Record("n2", "u", 0.0, false, 2.0),
+               Record("scope", "u", 0.1, false, 3.0), Record("n2", "u", 0.2, false, 4.0),
+               Record("scope", "u", 0.2, false, 5.0), Record("n3", "", 0.0, false, [1.0, 2.0, 3.0, 4.0])]
+    series = Dict("scope.u" => [1, 3, 5], "n2.u" => [2, 4], "n3" => [6])
+    recordings = OrderedDict("w" => heard, "R" => matrix, "none" => Recording("n4", "none", nothing, :linear, Int[], nothing, ""))
+    name_recordings!(series, records, recordings)
+    @test sort(collect(keys(series))) == ["R", "scope.u", "w"] && !haskey(recordings, "none")
+    w = recorded_series(recordings["w"], records, series["w"])
+    @test w.t == [0.0, 0.2] && w.value == [2.0, 4.0] && w.unit == "rad/s" && w.interpolation === :hold
+    @test recorded_series(recordings["R"], records, series["R"]).value[1, :, :] == [1.0 2.0; 3.0 4.0]
+
+    # sampled together at first: one table, in their names' order; a time a series skips is a row it is missing from
+    names = ["scope.u", "w", "scope.u", "w", "scope.u", "R"]
+    tables = flow_layout(records, names)
+    @test [t.names for t in tables] == [["scope.u", "w"], ["R"]]
+    @test [first(row) for row in tables[1].rows] == [0.0, 0.1, 0.2]
+    @test !haskey(last(tables[1].rows[2]), "w") && haskey(last(tables[1].rows[3]), "w")
+
+    mktempdir() do dir
+        mkpath(joinpath(dir, ".paperboat")); write(joinpath(dir, ".paperboat", "hub.toml"), "")
+        flows = mkpath(joinpath(dir, "flows"))
+        @test isempty(save_series_files(recordings, records, series, flows, DateTime(2026, 1, 1)))
+        written = load_results(joinpath(flows, "runs", "w.pbr"))
+        @test written["w"].t == [0.0, 0.2] && written["w"].value == [2.0, 4.0] && written["w"].unit == "rad/s"
+        refused(file, folder) = save_series_files(OrderedDict("w" => Recording("n2", "w", nothing, :linear, Int[], nothing, file)),
+                                                  records, series, folder, DateTime(2026, 1, 1))
+        @test refused("w.csv", flows) == ["n2: w.csv was not written: its name must end in .pbr"]
+        @test refused("../../w.pbr", flows) == ["n2: ../../w.pbr was not written: it is outside the hub"]
+        @test refused("w.pbr", nothing) == ["n2: w.pbr was not written: the flow is not saved, so it has no folder"]
+        if !Sys.iswindows()
+            mktempdir() do out
+                symlink(out, joinpath(flows, "out"))
+                @test refused("out/w.pbr", flows) == ["n2: out/w.pbr was not written: it is outside the hub"]
+                @test isempty(readdir(out))
+            end
+        end
+    end
+end
+
+# The whole way for To series, on a station CI builds: the module records, the host names the series and writes the file
+HAVE_STATIONS && @testset "To series: a run's recording by its name, and its file" begin
+    mktempdir() do dir
+        flow = joinpath(dir, "p.psf")
+        write(flow, """
+            {"paperboat":1,"station":{"name":"tank"},"flow":{
+              "nodes":[{"id":"one","type":"constant","params":{"value":1}},
+                       {"id":"integ","type":"integrator","params":{}},
+                       {"id":"rec","type":"to_series","params":{"name":"level","unit":"m","file":"out/level.pbr"}}],
+              "edges":[{"from":["one","y"],"to":["integ","u"]},{"from":["integ","y"],"to":["rec","u"]}]},
+             "run":{"duration":1.0,"dt":0.01,"solver":"rk4"}}
+            """)
+        r = simulate(Station(station_path("Tank")), flow)
+        @test collect(keys(recorded(r))) == ["level"]
+        @test r.level.unit == "m" && length(r.level.t) == 101 && r.level.value[end] ≈ 1.0
+        written = load_results(joinpath(dir, "out", "level.pbr"))["level"]
+        bits(x) = reinterpret.(UInt64, x)
+        @test bits(written.t) == bits(r.level.t) && bits(written.value) == bits(r.level.value)
+    end
+end

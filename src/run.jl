@@ -42,10 +42,30 @@ struct Record
     value::Union{Float64, Vector{Float64}, String}
 end
 
+# What a To series block records (`run.recorded`): the series `name`, of its unit, shape and labels
+struct Recording
+    node::String
+    name::String
+    unit::Union{Nothing, String}
+    interpolation::Symbol
+    shape::Vector{Int}  # empty: a number
+    labels::Union{Nothing, Vector{String}}
+    file::String  # its own results file, "" for none
+end
+
+function recording(m::AbstractDict)
+    str(k) = String(get(m, k, ""))
+    unit, labels = str("unit"), get(m, "labels", nothing)
+    Recording(str("node"), str("name"), isempty(unit) ? nothing : unit, str("interpolation") == "hold" ? :hold : :linear,
+              Int[n for n in get(m, "shape", [])], labels === nothing ? nothing : String[l for l in labels], str("file"))
+end
+
 """
 A run of a flow on a station (`simulate(st, "flow.psf"; …)`): its samples, each monitor input a series. `r["scope-x.in"]`
 (or `r["scope-x"]` for a monitor with one input) is a table (Tables.jl) with columns `t` and `value`; `keys(r)` lists
-them, `r.records` has every sample in the order the engine sent them. `r.station`, `r.system` (the station's system
+them, `r.records` has every sample in the order the engine sent them. What a To series block recorded is a series by
+its name, with its unit, interpolation and labels: `r["name"]`, or `r.name` (see [`recorded`](@ref)). `r.station`,
+`r.system` (the station's system
 the flow ran, with its props; `nothing` for a flow run on `load_station(path)`), `r.objects` (the flow's station
 objects, their props as the run took them), `r.flow_text`, `r.variables` (the flow's), `r.settings`, `r.started` and
 `r.finished` (UTC) say what ran; `save_results(path, r)` writes it as a results file.
@@ -65,6 +85,7 @@ struct FlowRun <: StationResult
     started::DateTime
     finished::DateTime
     inputs::Vector{Any}  # what its From series blocks played, in the flow's order (`PlayedSeries`)
+    recordings::OrderedDict{String, Recording}  # what its To series blocks recorded, by name
 end
 
 series_name(node, port) = isempty(port) ? node : "$node.$port"
@@ -78,7 +99,38 @@ function Base.getindex(r::SystemRun, name::AbstractString)
 end
 Base.keys(r::SystemRun) = ["t"; r.system.outputs]
 Base.keys(r::FlowRun) = sort!(collect(keys(r.series)))
+
+"""
+    recorded(r::FlowRun) -> OrderedDict{String, Series}
+
+What the flow's To series blocks recorded, by name, in the order of their first samples.
+"""
+recorded(r::FlowRun) = OrderedDict{String, Series}(name => r[name] for name in keys(r.recordings))
+
+# As MATLAB's `out.name`: a recording by its name, beside the run's own fields
+function Base.getproperty(r::FlowRun, name::Symbol)
+    hasfield(FlowRun, name) && return getfield(r, name)
+    haskey(getfield(r, :recordings), String(name)) ? r[String(name)] : getfield(r, name)
+end
+Base.propertynames(r::FlowRun) = (fieldnames(FlowRun)..., Symbol.(keys(getfield(r, :recordings)))...)
+
+# A recording's samples as a series: a number a row, a vector a column each, a matrix rows × columns (sent row-major)
+function recorded_series(rec::Recording, records, of)
+    t = Float64[records[i].t for i in of]
+    data = if isempty(rec.shape)
+        Float64[records[i].value for i in of]
+    elseif length(rec.shape) == 2
+        rows, columns = rec.shape
+        Float64[records[i].value[(x - 1) * columns + y] for i in of, x in 1:rows, y in 1:columns]
+    else
+        Float64[records[i].value[e] for i in of, e in 1:only(rec.shape)]
+    end
+    Series(t, data; name = rec.name, unit = rec.unit, interpolation = rec.interpolation, labels = rec.labels)
+end
+
 function Base.getindex(r::FlowRun, name::AbstractString)
+    rec = get(r.recordings, name, nothing)
+    rec === nothing || return recorded_series(rec, r.records, r.series[name])
     idx = get(r.series, name, nothing)
     if idx === nothing  # a monitor's only input by the monitor's name
         found = [k for k in keys(r.series) if startswith(k, name * ".")]
@@ -237,10 +289,38 @@ function simulate(s0::StationSystem; u = nothing, p = nothing, duration = nothin
               Dates.now(Dates.UTC))
 end
 
-function collect_messages!(out, inst, run)
+# The messages since the last call. A To series block's `run.recorded` is taken for the run's `recordings`, and its
+# `series.state` (the Board's readout in Simplicial) is left out
+function collect_messages!(out, inst, run, recordings = nothing)
     m = text(inst, i32(inst, "pb_run_messages", run))
-    m === nothing || append!(out, filter(!isempty, split(m, '\n')))
+    m === nothing && return out
+    for line in split(m, '\n'; keepempty = false)
+        if occursin("\"series.state\"", line) || occursin("\"run.recorded\"", line)
+            msg = JSON3.read(line, Dict{String, Any})
+            type = get(msg, "type", "")
+            type == "series.state" && continue
+            if type == "run.recorded" && recordings !== nothing
+                r = recording(msg)
+                recordings[r.name] = r
+                continue
+            end
+        end
+        push!(out, String(line))
+    end
     out
+end
+
+# A To series block's samples are the series of its name, not a monitor's
+function name_recordings!(series, records, recordings)
+    for (name, rec) in collect(recordings)
+        of = findall(x -> x.node == rec.node, records)
+        if isempty(of)
+            delete!(recordings, name)
+        else
+            filter!(kv -> records[first(kv.second)].node != rec.node, series)
+            series[name] = of
+        end
+    end
 end
 
 # What a From series block is given: the samples `pb_run_data` takes (rows of `columns` values, row-major), and where
@@ -412,7 +492,9 @@ The flow's station object of `st`'s type takes `st`'s props, and `p` over them; 
 run settings.
 
 A From series block of the flow plays its file's signal, the file relative to the flow's folder; `data`
-(`Dict("from-1" => u)`, by the block's id) gives it a session [`Series`](@ref) instead.
+(`Dict("from-1" => u)`, by the block's id) gives it a session [`Series`](@ref) instead. A To series block records
+into the run (`r["name"]`, `r.name`); its `file`, when set, is written when the run ends, as Simplicial writes it:
+relative to the flow's folder, inside its hub. A file that can't be written is warned of and the run stands.
 
 ```julia
 st = Station("stations/MotorMSDLumped.pst")
@@ -455,7 +537,13 @@ function run_flow(st::Station, type::String, props::Dict{String, Any}, psf::Abst
     records = Record[]
     series = Dict{String, Vector{Int}}()
     messages = String[]
+    recordings = OrderedDict{String, Recording}()
     started = Dates.now(Dates.UTC)
+    # the run over, however it ended: what was recorded takes its name, and its files are written
+    finish_recordings() = begin
+        name_recordings!(series, records, recordings)
+        save_series_files(recordings, records, series, path ? dirname(abspath(psf)) : nothing, started)
+    end
     inside(st) do inst
         ptrs = [isempty(a) ? Int32(0) : put(inst, a) for a in args]
         run_ = i32(inst, "pb_run_flow", ptrs[1], Int32(sizeof(args[1])), ptrs[2], Int32(sizeof(args[2])),
@@ -469,19 +557,29 @@ function run_flow(st::Station, type::String, props::Dict{String, Any}, psf::Abst
             give_series(st, inst, run_, played)
             while true
                 status = i32(inst, "pb_run_step", run_, Int32(0), t)
-                status < 0 && (collect_messages!(messages, inst, run_); station_status(st, status, "pb_run_step"))
+                if status < 0
+                    err = station_error(st, status, "pb_run_step")  # read before the next call clears it
+                    collect_messages!(messages, inst, run_, recordings)
+                    read_records!(records, series, inst, run_, name)  # a limit's samples are sent as it fails too
+                    foreach(w -> @warn(w), finish_recordings())
+                    throw(err)
+                end
                 read_records!(records, series, inst, run_, name)
                 status == PB_DONE && break
             end
-            collect_messages!(messages, inst, run_)
+            collect_messages!(messages, inst, run_, recordings)
         finally
             free(inst, t)
             call(inst, "pb_run_free", run_)
         end
     end
+    for w in finish_recordings()
+        @warn w
+        push!(messages, JSON3.write((type = "log", level = "warn", text = w)))
+    end
     objects = station isa AbstractDict ? Vector{Any}(get(station, "objects", Any[])) : Any[]
     FlowRun(path ? String(psf) : "flow", records, series, true, messages, st, system, objects, text_, variables, settings,
-            started, Dates.now(Dates.UTC), Any[played...])
+            started, Dates.now(Dates.UTC), Any[played...], recordings)
 end
 
 # The records the last step sent: flat (node, port, kind, components, t, first, count), values and text in buffers

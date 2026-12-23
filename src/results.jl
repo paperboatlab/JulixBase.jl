@@ -1287,7 +1287,7 @@ function save_results(path::AbstractString, r::StationResult; title = nothing, d
                       manifest = nothing, copy_limit::Integer = COPY_LIMIT, form::Symbol = :zip)
     st = r isa SystemRun ? r.system.station : r.station
     tables, signals = station_tables(r)
-    stop = maximum((last(t.t) for t in tables if !isempty(t.t)); init = 0.0)
+    stop = maximum((maximum(t.t) for t in tables if !isempty(t.t)); init = 0.0)
     m = TomlTable("created" => time_text(floor(r.finished, Dates.Second)), "origin" => script_origin(),
                   "environment" => machine_environment(), "component" => Any[], "results" => TomlTable())
     title === nothing || (m["title"] = String(title))
@@ -1412,38 +1412,159 @@ function station_tables(r::SystemRun)
     [(id = "main", t = r.t, columns = cols)], signals
 end
 
+# A flow run's tables laid out as Simplicial lays them out (its results_sink.cpp), so one run gives the same tables in
+# both: the series first sampled at one time make a table, in their names' order; a table's row is a time, and a
+# series not sampled at it is missing there. Per table: its series' names and its rows, `t => name => record`
+function flow_layout(records, names)
+    table_of = Dict{String, Int}()
+    tables = @NamedTuple{names::Vector{String}, rows::Vector{Pair{Float64, Dict{String, Int}}}}[]
+    open_row = Bool[]
+    pending = Dict{String, Int}()
+    pending_t = 0.0
+    function commit()
+        isempty(pending) && return
+        push!(tables, (names = sort!(collect(keys(pending))), rows = [pending_t => copy(pending)]))
+        push!(open_row, false)
+        foreach(n -> table_of[n] = length(tables), tables[end].names)
+        empty!(pending)
+    end
+    for (i, record) in enumerate(records)
+        name, t = names[i], record.t
+        !isempty(pending) && (pending_t != t || haskey(pending, name)) && commit()
+        k = get(table_of, name, 0)
+        if k == 0
+            isempty(pending) && (pending_t = t)
+            pending[name] = i
+            continue
+        end
+        rows = tables[k].rows
+        if !open_row[k] || rows[end].first != t || haskey(rows[end].second, name)
+            push!(rows, t => Dict{String, Int}())
+            open_row[k] = true
+        end
+        rows[end].second[name] = i
+    end
+    commit()
+    tables
+end
+
+# A To series block's signal, its keys as Simplicial writes them
+function recording_signal(rec::Recording, table)
+    s = TomlTable("id" => rec.name, "table" => table)
+    rec.unit === nothing || (s["unit"] = rec.unit)
+    s["path"] = rec.name
+    isempty(rec.shape) || (s["shape"] = Any[rec.shape...])
+    rec.labels === nothing || (s["labels"] = Any[rec.labels...])
+    rec.interpolation === :hold && (s["interpolation"] = "hold")
+    s
+end
+
+# A flow run's tables (`flow_layout`), each value a column (a vector one per element, its signal a shape)
 function station_tables(r::FlowRun)
-    groups = OrderedDict{Vector{Float64}, Vector{String}}()
-    for name in keys(r)
-        t = [r.records[i].t for i in r.series[name]]
-        push!(get!(() -> String[], groups, t), name)
+    names = Vector{String}(undef, length(r.records))
+    for (name, of) in r.series
+        names[of] .= name
     end
     tables = NamedTuple[]
     signals = Any[]
-    for (k, (t, names)) in enumerate(groups)
+    for (k, (series, rows)) in enumerate(flow_layout(r.records, names))
         id = k == 1 ? "main" : "main$k"
+        t = Float64[first(row) for row in rows]
         cols = OrderedDict{String, Any}("t" => t)
-        for name in names
+        for name in series
             vals = [r.records[i].value for i in r.series[name]]
-            sig = TomlTable("id" => name, "table" => id)
+            at = Int[get(last(row), name, 0) for row in rows]
+            column(f) = [i == 0 ? missing : f(r.records[i].value) for i in at]
+            rec = get(r.recordings, name, nothing)
+            sig = rec === nothing ? TomlTable("id" => name, "table" => id) : recording_signal(rec, id)
             if all(v -> v isa Float64, vals)
-                cols[name] = Float64.(vals)
+                cols[name] = column(identity)
             elseif all(v -> v isa Vector{Float64}, vals) && length(unique(length.(vals))) == 1
-                n = length(first(vals))
-                sig["shape"] = Any[n]
-                for e in 1:n
-                    cols["$name[$e]"] = [v[e] for v in vals]
+                rec === nothing && (sig["shape"] = Any[length(first(vals))])
+                for (e, element) in enumerate(element_ids(sig))
+                    cols[element] = column(v -> v[e])
                 end
             else
                 sig["type"] = "text"
-                cols[name] = [v isa String ? v : JSON3.write(v) for v in vals]
+                cols[name] = column(v -> v isa String ? v : JSON3.write(v))
             end
-            sig["path"] = name
+            rec === nothing && (sig["path"] = name)
             push!(signals, sig)
         end
         push!(tables, (id = id, t = t, columns = cols))
     end
     tables, signals
+end
+
+# The folder of the hub `folder` is in (the one with .paperboat/hub.toml), else `folder`
+function hub_or_folder(folder)
+    d = folder
+    while true
+        isfile(joinpath(d, ".paperboat", "hub.toml")) && return d
+        up = dirname(d)
+        up == d && return folder
+        d = up
+    end
+end
+
+# `path` with its links resolved, as far as it is there
+function resolved_path(path)
+    ispath(path) && return realpath(path)
+    up = dirname(path)
+    up == path ? path : joinpath(resolved_path(up), basename(path))
+end
+
+# Where a To series' `file` goes, by Simplicial's rule: from the flow's folder, inside its hub
+function series_target(file, folder)
+    endswith(file, ".pbr") || throw(ArgumentError("its name must end in .pbr"))
+    folder === nothing && throw(ArgumentError("the flow is not saved, so it has no folder"))
+    target = normpath(joinpath(folder, file))  # an absolute `file` replaces the folder
+    inside = relpath(resolved_path(target), realpath(hub_or_folder(folder)))
+    (inside == "." || first(splitpath(inside)) == "..") && throw(ArgumentError("it is outside the hub"))
+    isfile(target) && filemode(target) & 0o222 == 0 && throw(ArgumentError("it is read-only"))
+    target
+end
+
+# Each To series block's `file`, as Simplicial's host writes it: its signal alone, in one table. One that can't be
+# written is said: the run stands. Returns what to say
+function save_series_files(recordings, records, series, folder, started)
+    warnings = String[]
+    for (name, rec) in recordings
+        isempty(rec.file) && continue
+        try
+            target = series_target(rec.file, folder)
+            of = series[name]
+            sig = recording_signal(rec, "main")
+            cols = OrderedDict{String, Any}("t" => Float64[records[i].t for i in of])
+            if isempty(rec.shape)
+                cols[name] = Float64[records[i].value for i in of]
+            else
+                for (e, element) in enumerate(element_ids(sig))
+                    cols[element] = Float64[records[i].value[e] for i in of]
+                end
+            end
+            m = TomlTable("created" => time_text(floor(started, Dates.Second)), "origin" => script_origin(),
+                          "results" => TomlTable("signal" => Any[sig]))
+            mkpath(dirname(target))
+            if has_pbr_service()
+                _write_results_service(pbr_socket(), target, m, OrderedDict("main" => cols))
+            else
+                w = ResultsWriter(target, m)
+                try
+                    write_table!(w, "main", cols)
+                    close(w)
+                catch
+                    abort!(w)
+                    rethrow()
+                end
+            end
+        catch e
+            e isa Union{ArgumentError, PbrError, SystemError, Base.IOError} || rethrow()
+            why = e isa ArgumentError || e isa PbrError ? e.msg : sprint(showerror, e)
+            push!(warnings, "$(rec.node): $(rec.file) was not written: $why")
+        end
+    end
+    warnings
 end
 
 function system_parameters(s::StationSystem)

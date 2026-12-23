@@ -39,8 +39,12 @@ const STATIONS = Dict{Tuple{String, String}, Station}()
 
 function station_status(st::Station, r::Integer, what)
     r >= 0 && return r
+    throw(station_error(st, r, what))
+end
+
+function station_error(st::Station, r::Integer, what)
     msg = text(st.instance, i32(st.instance, "pb_error"))
-    throw(StationError("$what: $(get(PB_STATUS, Int(r), "status $r"))$(isempty(something(msg, "")) ? "" : ": " * msg)"))
+    StationError("$what: $(get(PB_STATUS, Int(r), "status $r"))$(isempty(something(msg, "")) ? "" : ": " * msg)")
 end
 
 function free_dead!(st::Station)
