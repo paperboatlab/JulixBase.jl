@@ -16,13 +16,13 @@ jobs:
             | python3 - pin-check test/pbr
   # The stations the tests run, packed as Simplicial packs them: the parity fixtures' stations (simplicial's
   # engine/bench: QA's MotorMSDLumped and MotorMSDPID, MotorMSD, Parity, Blocks) and simplicial's test station (a
-  # linear tank), their modules (station.wasm, station ABI 2) built with simplicial's own pinned toolchain at
+  # linear tank), their modules (station.wasm, station ABI 3) built with simplicial's own pinned toolchain at
   # SIMPLICIAL_COMMIT, with the bench's flows and digests (engine/bench/identity.txt) and the parity runs, as
   # simplicial's six-platform proof (W5, simplicial#257) has them.
   stations:
     runs-on: ubuntu-24.04
     env:
-      SIMPLICIAL_COMMIT: d8777d360b75ab6a55d7d59071d88be138a60c95  # W5, simplicial#398's merge
+      SIMPLICIAL_COMMIT: 097273fe73d3acfca3b02fb2a54f2d7292b530a7  # the From series block, simplicial#674
     steps:
       - uses: actions/checkout@v4
       - id: cache
