@@ -1,0 +1,5 @@
+wall,t,level,source,text
+2026-12-09T14:42:07Z,,info,run,as it is
+2026-12-09T14:42:07.500Z,,info,run,half a second
+2026-12-09T14:42:08Z,,info,run,"under a millisecond, with an offset"
+2026-12-09T14:42:08.250Z,,info,run,milliseconds

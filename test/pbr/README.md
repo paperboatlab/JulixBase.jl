@@ -175,6 +175,7 @@ reader and pass `unzip -t`; the zip's own bytes are not compared (each deflate d
 | `read/container/edited` | container 1.1: a data mark and a meta mark, in force, the undo part and its fragment: shows as Edited |
 | `read/container/undone` | the edit and its undo: the first mark is not in force, the undo can be undone (a redo), not Edited, the table's hash is the original's |
 | `write/*` | as above; `series` writes results 1.1; `rewrite` keeps every unknown key and part of a 1.2 file |
+| `write/times` | dates and times given with an offset, a short or a fine fraction, or none: each in UTC, whole seconds without a fraction, else milliseconds as three digits |
 | `write/edit-data` | `set`, `clear` and `delete_rows` on one table (5 of its 12 cells, so the replaced values are kept); the mark, its spans, `edits/1.ndjson` and the manifest fragment |
 | `write/edit-whole` | an edit that replaces 7 of 12 cells: more than half, so the table is kept whole, the first time, in `edits/1/tables/main.csv` |
 | `write/edit-twice` | a second large edit of that table (11 of 12 cells): no second copy, `edits/2.ndjson` keeps the replaced values only, with compact row lists |

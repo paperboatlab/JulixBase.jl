@@ -1,0 +1,84 @@
+{
+  "manifest": {
+    "created": {
+      "datetime": "2026-12-09T15:42:09.25+01:00"
+    },
+    "origin": {
+      "app": "simplicial",
+      "app_version": "0.4.1",
+      "engine_version": "0.4.1",
+      "paperboat_version": "0.9.2"
+    },
+    "results": {
+      "run": {
+        "status": "finished",
+        "started": {
+          "datetime": "2026-12-10T00:12:07.9996+09:30"
+        },
+        "finished": {
+          "datetime": "2026-12-09T14:42:09.000Z"
+        },
+        "start": {
+          "f64": "0000000000000000"
+        },
+        "stop": {
+          "f64": "3ff0000000000000"
+        }
+      },
+      "table": [
+        {
+          "id": "main",
+          "kind": "variable"
+        }
+      ],
+      "signal": [
+        {
+          "id": "x",
+          "table": "main"
+        }
+      ]
+    }
+  },
+  "tables": {
+    "main": {
+      "t": [
+        "0000000000000000",
+        "3ff0000000000000"
+      ],
+      "x": [
+        "0000000000000000",
+        "3ff0000000000000"
+      ]
+    }
+  },
+  "log": [
+    {
+      "wall": "2026-12-09T14:42:07Z",
+      "t": null,
+      "level": "info",
+      "source": "run",
+      "text": "as it is"
+    },
+    {
+      "wall": "2026-12-09T14:42:07.5Z",
+      "t": null,
+      "level": "info",
+      "source": "run",
+      "text": "half a second"
+    },
+    {
+      "wall": "2026-12-09T09:12:08.0004-05:30",
+      "t": null,
+      "level": "info",
+      "source": "run",
+      "text": "under a millisecond, with an offset"
+    },
+    {
+      "wall": "2026-12-09T14:42:08.250Z",
+      "t": null,
+      "level": "info",
+      "source": "run",
+      "text": "milliseconds"
+    }
+  ]
+}
