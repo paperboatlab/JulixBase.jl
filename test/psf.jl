@@ -12,7 +12,7 @@
     @test Dict(pairs(f.variables[1])) == Dict(:name => "kp", :type => "number", :value => 4)
     @test f.variables[2].type == "matrix" && f.variables[2].value == "[1.5 -2.0 1.0e-5]"
     @test f.variables[3].type == "boolean" && f.variables[3].value === true
-    @test f.overrides.variables.gain == 0.5
+    @test Dict(pairs(f.overrides.variables.gain)) == Dict(:value => 0.5, :expr => nothing)
     @test length(f.variables) == 3
     @test startswith(read(psf, String), "{\n  \"paperboat\": 1,\n")
     @test_throws ArgumentError set_variable!(psf, "1x", 1)

@@ -66,6 +66,32 @@ end
     @test_throws ArgumentError simulate(st, text; solver = :magic)
 end
 
+@testset "set_variable! on a station's formula variable" begin
+    # the Tank with two variables, ki = 3 and kp = 2ki, as a station may hold them
+    pst = JulixBase.read_pst(station_path("Tank"))
+    Z = JulixBase.ZipArchives
+    zip = Z.ZipReader(pst.bytes)
+    descriptor = pst.descriptor * "\n[[variables]]\nname = \"ki\"\nvalue = 3\n\n[[variables]]\nname = \"kp\"\nexpr = \"2*ki\"\n"
+    meta = copy(pst.meta)
+    listed = only(f for f in meta[:files] if f[:path] == "descriptor.toml")
+    listed[:sha256] = bytes2hex(JulixBase.SHA.sha256(descriptor))
+    haskey(listed, :size) && (listed[:size] = sizeof(descriptor))
+    dir = mktempdir()
+    path = joinpath(dir, "formula.pst")
+    Z.ZipWriter(path) do w
+        for name in Z.zip_names(zip)
+            data = name == "PACKAGE.json" ? Vector{UInt8}(codeunits(JSON3.write(meta))) :
+                   name == "descriptor.toml" ? Vector{UInt8}(codeunits(descriptor)) : Z.zip_readentry(zip, name)
+            Z.zip_writefile(w, name, data)
+        end
+    end
+    flow = joinpath(dir, "f.psf")
+    write(flow, """{"paperboat":1,"station":{"name":"tank"},"flow":{"nodes":[],"edges":[]},"run":{"duration":0.05,"dt":0.01}}""")
+    set_variable!(flow, "kp", 5; station = true)
+    run = simulate(Station(path), flow)
+    @test only(v for v in run.variables if v["name"] == "kp")["value"] == 5
+end
+
 @testset "a system run" begin
     tank = Station(station_path("Tank"); p = (x0 = 0.2, tau = 1, d = 0.5))
     r = simulate(tank; u = 0.7, duration = 1, dt = 0.01)
