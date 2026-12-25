@@ -132,6 +132,16 @@ end
     check_read(joinpath(case, form == "folder" ? "folder" : "file.pbr"), expected)
 end
 
+@testset "pbr: what save_results refuses" begin
+    mktempdir() do dir
+        # times that go backwards; equal times are an event's two sides
+        @test_throws "don't go backwards" save_results(joinpath(dir, "a.pbr"), (t = [0.0, 1.0, 0.5], y = [1, 2, 3]))
+        @test !ispath(joinpath(dir, "a.pbr"))
+        save_results(joinpath(dir, "b.pbr"), (t = [0.0, 1.0, 1.0], y = [1, 2, 3]))
+        @test_throws "parameters are rows" save_results(joinpath(dir, "c.pbr"), (t = [0.0], y = [1]); parameters = Dict("m" => 1))
+    end
+end
+
 @testset "pbr: a results file's API" begin
     r = load_results(joinpath(FIXTURES, "read", "results", "made-of", "file.pbr"))
     @test occursin("2 signals", sprint(show, r)) && keys(r) == ["motor.w", "ctrl.u"] && haskey(r, "ctrl.u")

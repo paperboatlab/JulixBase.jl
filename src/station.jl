@@ -87,7 +87,12 @@ end
 # Reads a .pst: its PACKAGE.json, every file checked against its sha256, and the module's entry
 function read_pst(path::AbstractString)
     bytes = read(path)
-    zip = ZipArchives.ZipReader(bytes)
+    zip = try
+        ZipArchives.ZipReader(bytes)
+    catch e
+        e isa ArgumentError || rethrow()
+        throw(StationError("$path is not a station package (a .pst is a zip file, and this isn't one)"))
+    end
     names = ZipArchives.zip_names(zip)
     "PACKAGE.json" in names || throw(StationError("$path is not a station package: PACKAGE.json missing"))
     meta = JSON3.read(ZipArchives.zip_readentry(zip, "PACKAGE.json", String))

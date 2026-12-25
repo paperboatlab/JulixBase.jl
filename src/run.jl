@@ -476,7 +476,10 @@ function flow_parts(st::Station, psf_text::String)
             call(inst, "pb_page_free", page)
             out
         end
-        parts === nothing && throw(StationError("the flow file can't be read: " * something(inside(i -> text(i, i32(i, "pb_error")), st), "")))
+        if parts === nothing
+            why = something(inside(i -> text(i, i32(i, "pb_error")), st), "")
+            throw(StationError("the flow file can't be read: " * (isempty(why) ? "it isn't a flow (a .psf is JSON)" : why)))
+        end
         j = JSON3.read(parts, Dict{String, Any})
         haskey(j, "error") && throw(StationError("the flow file can't be read: $(j["error"])"))
         return j["graph"], j["station"], j["variables"], something(j["run"], Dict{String, Any}())
@@ -527,6 +530,7 @@ function run_flow(st::Station, type::String, props::Dict{String, Any}, psf::Abst
                   data = nothing, duration = nothing, dt = nothing, solver = nothing, rtol = nothing, atol = nothing,
                   max_step = nothing)
     path = is_flow_path(psf)
+    path || occursin('{', psf) || throw(StationError("there is no flow file at $(abspath(psf))"))
     text_ = path ? read(psf, String) : String(psf)
     graph, station, variables, run = flow_parts(st, text_)
     if !isempty(props) && station isa AbstractDict && haskey(station, "objects")

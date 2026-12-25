@@ -64,6 +64,7 @@ end
     heavy = simulate(st, text; solver = :rk4, duration = 2, p = (m = 2 * st.p[findfirst(==("m"), st.parameters)],))
     @test heavy["graph-x"].value[end] != light["graph-x"].value[end]
     @test_throws ArgumentError simulate(st, text; solver = :magic)
+    @test_throws "there is no flow file at" simulate(st, "missing.psf")
 end
 
 @testset "set_variable! on a station's formula variable" begin

@@ -43,6 +43,8 @@ same_values(a, b) = length(a) == length(b) && all(same_bits(Float64(x), Float64(
         fed = simulate(tank; u = t -> 2t, duration = 0.1, dt = 0.01)
         save_results(joinpath(dir, "fed.pbr"), fed)
         @test load_results(joinpath(dir, "fed.pbr")).manifest["results"]["guaranteed"] === false
+        # no solver asked for: the station's own is named
+        @test load_results(joinpath(dir, "fed.pbr")).solver["name"] == "rk4"
     end
 end
 
