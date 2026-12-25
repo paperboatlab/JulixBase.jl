@@ -167,6 +167,7 @@ reader and pass `unzip -t`; the zip's own bytes are not compared (each deflate d
 | `read/results/numbers` | every `both` row of `numbers.csv` as a column |
 | `read/results/types` | `i64`, `bool`, `text`; a vector (`shape = [3]`) and a matrix (`[2, 2]`, row-major) |
 | `read/results/blanks` | a signal that starts late: missing only before its first sample |
+| `read/results/gaps` | cells missing in the middle of a signal: a line drawn of it breaks there |
 | `read/results/made-of` | sources (a flow, a station's text files, its module not copied), components, seeds (one past i64), the environment, `parameters.csv`, `log.csv`, two views, a title and a multi-line description, an extension |
 | `read/results/crashed` | the folder form, `writing`, `running`, a last row cut short |
 | `read/results/series` | results 1.1: a held series with per-signal events (`events.csv`'s `signal` column, plus a run-wide event), a vector with `labels`, and a signal with `start_date` |

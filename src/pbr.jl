@@ -14,7 +14,8 @@
 # it doesn't know in that order, container.md 2.7) and takes offset date-times, which the TOML standard library
 # refuses; it is written by its own canonical writer (container.md 2.7), never a general TOML library.
 
-const PBR_VERSION = "1.0"   # the container's spec this library writes
+const PBR_VERSION = "1.0"        # what a new file says: a writer writes the lowest version that has what the file uses
+const PBR_VERSION_READ = "1.1"   # the container's spec this library knows; an edit mark makes a file 1.1
 const PBR_MAJOR = 1
 const PBR_MANIFEST = "manifest.toml"
 const PBR_MANIFEST_LIMIT = 1 << 20
@@ -852,7 +853,7 @@ function read_pbr(path::AbstractString)
     end
     get(m, "format", nothing) == "paperboat" || throw(PbrRefused(:not_container, "$PBR_MANIFEST does not say format = \"paperboat\""))
     major, _ = major_minor(get(m, "version", nothing), "version")
-    major > PBR_MAJOR && throw(PbrRefused(:version, "container $(m["version"]): this reader knows $PBR_VERSION; a newer Paperboat reads it";
+    major > PBR_MAJOR && throw(PbrRefused(:version, "container $(m["version"]): this reader knows $PBR_VERSION_READ; a newer Paperboat reads it";
                                           needs = m["version"]))
     get(m, "kind", nothing) isa String || throw(PbrRefused(:not_container, "$PBR_MANIFEST has no kind"))
     kind, state, kind_version = m["kind"], get(m, "state", nothing), get(m, "kind_version", nothing)
@@ -1018,14 +1019,15 @@ is_tables(v) = (v isa AbstractVector || v isa Tuple) && !isempty(v) && all(is_ta
 """
     dump_manifest(manifest; kind = nothing) -> String
 
-The canonical text of a manifest (container.md 2.7): keys in the spec's order (`kind`, a `PbrKind`, gives its
+The canonical text of a manifest (container.md 2.7), or of a fragment of one that an edit keeps (2.8): keys in the spec's order (`kind`, a `PbrKind`, gives its
 section's; without it the kind's keys come in the order given), then the others in the order given; headers for the
 tables at the top level and directly in them, everything deeper inline; `[[part]]` in path order.
 """
 function dump_manifest(manifest; kind::Union{Nothing, PbrKind} = nothing)
     order = TomlOrder(PBR_CONTAINER_KEYS)
-    name = haskey(manifest, "kind") ? string(manifest["kind"]) : nothing
-    order[()] = name === nothing ? PBR_CONTAINER_KEYS[()] : [PBR_CONTAINER_KEYS[()]; name]
+    whole = haskey(manifest, "kind")  # else a fragment, its `absent` first
+    name = whole ? string(manifest["kind"]) : kind === nothing ? nothing : kind.name
+    order[()] = [whole ? String[] : ["absent"]; PBR_CONTAINER_KEYS[()]; name === nothing ? String[] : [name]]
     inline = Set{Tuple}()
     if kind !== nothing
         merge!(order, kind.keys)
@@ -1066,6 +1068,98 @@ function dump_manifest(manifest; kind::Union{Nothing, PbrKind} = nothing)
     end
     body(manifest, (), 0, false)
     join(lines, '\n') * "\n"
+end
+
+# ---- the edit marks (container.md 2.8) ----
+
+"""
+`edit_marks(manifest)`: a file's edit marks, oldest first: each `[[edit]]` entry with `n`, its number from 1, `in_force`
+(no later mark in force undoes it) and `undoable` (it may be undone now).
+"""
+function edit_marks(manifest::AbstractDict)
+    edits = get(manifest, "edit", nothing)
+    edits isa AbstractVector || return TomlTable[]
+    out = TomlTable[merge(TomlTable(), e isa AbstractDict ? e : TomlTable(), TomlTable("n" => n)) for (n, e) in enumerate(edits)]
+    is_undo(m) = get(m, "what", nothing) == "undo"
+    for i in reverse(eachindex(out))  # it depends only on those after it
+        out[i]["in_force"] = !any(m -> m["in_force"] && is_undo(m) && get(m, "undoes", nothing) == i, @view out[i+1:end])
+    end
+    for (i, m) in enumerate(out)
+        after = [x for x in @view(out[i+1:end]) if x["in_force"] && (is_undo(m) || !is_undo(x))]
+        m["undoable"] = m["in_force"] && haskey(m, "undo") && get(m, "what", nothing) != "subset" && isempty(after)
+    end
+    out
+end
+
+"""`is_edited(marks)`: whether the file shows as Edited: a mark in force that changed its data (one of an unknown `what` did)."""
+is_edited(marks) = any(m -> m["in_force"] && !(get(m, "what", nothing) in ("meta", "parts", "undo")), marks)
+
+# Who writes a mark and when: this library, and user@host or "unknown"
+function edit_stamp()
+    by = try
+        "$(Sys.username())@$(gethostname())"
+    catch
+        "unknown"
+    end
+    (at = PbrTime(format_time(floor(Dates.now(Dates.UTC), Dates.Second))), via = "JulixBase $(pkgversion(@__MODULE__))",
+     by = startswith(by, '@') || endswith(by, '@') ? "unknown" : by)
+end
+const EDIT_STAMP = Ref{Function}(edit_stamp)  # the tests give their own
+
+# "Changed title, description": the words `before` has not, after those it has
+function change_summary(before::AbstractString, words)
+    lead = "Changed "
+    found = findlast(lead, before)
+    head, said = if found !== nothing && (first(found) == 1 || endswith(before[1:prevind(before, first(found))], "; "))
+        before[1:prevind(before, first(found))], filter(!isempty, split(before[nextind(before, last(found)):end], ", "))
+    else
+        isempty(before) ? "" : before * "; ", String[]
+    end
+    head * lead * join([said; [w for w in unique(words) if !(w in said)]], ", ")
+end
+
+at_keys(table, ks) = isempty(ks) ? Some(table) :
+    table isa AbstractDict && haskey(table, first(ks)) ? at_keys(table[first(ks)], Base.tail(ks)) : nothing
+put_keys!(table, ks::Tuple{String}, value) = (table[first(ks)] = value)
+put_keys!(table, ks::Tuple, value) = put_keys!(get!(TomlTable, table, first(ks)), Base.tail(ks), value)
+
+# Leaves in `m`, a changed copy of the manifest of `c`, the mark of a change of the title, the description or the like:
+# `changed` is each key's path and its word in the summary. It joins the mark before when that one is of the same app and
+# person, and keeps the oldest values of both. Returns the parts it writes, as rewrite_pbr's `add` takes them.
+function mark_meta!(c::PbrContainer, m::TomlTable, changed; app = "script", app_version = nothing, note = nothing)
+    edits = get!(() -> Any[], m, "edit")
+    edits isa AbstractVector || throw(PbrError("the manifest's edit is not a list of marks"))
+    who, fragment = EDIT_STAMP[](), TomlTable()
+    files(n) = ("edits/$n.ndjson", "edits/$n/$PBR_MANIFEST", "{\"do\":\"manifest\",\"from\":\"edits/$n/$PBR_MANIFEST\"}\n")
+    n = length(edits)
+    path, kept, text = files(n)
+    mark = n > 0 && edits[n] isa AbstractDict ? edits[n] : TomlTable()
+    if get(mark, "what", nothing) == "meta" && [get(mark, k, nothing) for k in ("app", "by", "undo")] == [app, who.by, path] &&
+       haskey(c.parts, path) && haskey(c.parts, kept) && part_text(c, path) == text
+        fragment = read_toml(part_text(c, kept))
+    else
+        path, kept, text = files(n + 1)
+        mark = TomlTable("app" => app, "by" => who.by, "what" => "meta", "undo" => path)
+        push!(edits, mark)
+    end
+    mark["at"], mark["via"] = who.at, who.via
+    mark["summary"] = change_summary(get(mark, "summary", ""), [word for (_, word) in changed])
+    delete!(mark, "app_version")
+    for (k, v) in ("app_version" => app_version, "note" => note)
+        v === nothing || isempty(v) || (mark[k] = String(v))
+    end
+
+    absent = pop!(fragment, "absent", Any[])
+    for (ks, _) in changed
+        name = join(ks, '.')
+        (name in absent || at_keys(fragment, ks) !== nothing) && continue
+        old = at_keys(c.manifest, ks)
+        old === nothing ? push!(absent, name) : put_keys!(fragment, ks, deepcopy(something(old)))
+    end
+    isempty(absent) || (fragment["absent"] = absent)
+    major_minor(get(m, "version", nothing), "version")[2] < 1 && (m["version"] = PBR_VERSION_READ)
+    OrderedDict(path => (data = text, type = "application/x-ndjson", role = "undo"),
+                kept => (data = dump_manifest(fragment; kind = c.kind_spec), type = "application/toml", role = "undo"))
 end
 
 # ---- writing ----
@@ -1260,13 +1354,15 @@ function zip_folder(folder::AbstractString, target::AbstractString, types = Dict
 end
 
 """
-    rewrite_pbr(source, target; edit = nothing, replace = Dict(), form = :zip)
+    rewrite_pbr(source, target; edit = nothing, replace = Dict(), add = Dict(), form = :zip)
 
 Write `source` again as `target` (the same path is fine), keeping every part, key and column as it was
 (container.md 5.1): `edit(manifest)` changes the manifest (an ordered table) in place; `replace` maps a part's path to
-its new bytes (its size and hash then made again). Only what changed differs.
+its new bytes (its size and hash then made again); `add` a new part's path to its `(data, type, role)`. Only what changed
+differs, and it leaves no edit mark: `rewrite_results` leaves one.
 """
-function rewrite_pbr(source::AbstractString, target::AbstractString; edit = nothing, replace = Dict{String, Any}(), form::Symbol = :zip)
+function rewrite_pbr(source::AbstractString, target::AbstractString; edit = nothing, replace = Dict{String, Any}(),
+                     add = Dict{String, Any}(), form::Symbol = :zip)
     c = read_pbr(source)
     m = deepcopy(c.manifest)
     listed = OrderedDict{String, TomlTable}()
@@ -1278,13 +1374,16 @@ function rewrite_pbr(source::AbstractString, target::AbstractString; edit = noth
     w = PbrWriter(target, m; kind = c.kind_spec)
     try
         for path in keys(c.parts)
-            haskey(replace, path) && continue
+            (haskey(replace, path) || haskey(add, path)) && continue
             keep_part!(w, path, read_part(c, path), get(listed, path, nothing))
         end
         for (path, data) in replace
             old = get(listed, path, TomlTable())
             extra = [Symbol(k) => v for (k, v) in old if !(k in ("path", "type", "role", "bytes", "sha256"))]
             add_part!(w, path, data; type = get(old, "type", media_type(path)), role = get(old, "role", nothing), extra...)
+        end
+        for (path, part) in add
+            add_part!(w, path, part.data; type = part.type, role = part.role)
         end
     catch
         abort!(w)

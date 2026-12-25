@@ -103,7 +103,8 @@ signals; `r.parameters`, `r.events`, `r.log` its parts' rows (each a NamedTuple 
 rest text, `missing` where a cell is); `r.origin`, `r.environment`, `r.sources`, `r.components`, `r.seeds`, `r.run`,
 `r.solver`, `r.views`, `r.title`, `r.description`; `r.tables` and `r.signals` (their manifest entries by id);
 `r.manifest` (all of it, as read), `r.unknown` (what a 1.0 reader doesn't know, kept), `r.stopped` (a run that
-stopped while it wrote: read to its last whole row), `r.hashes` (each part's hash: `:ok`, `:wrong` or `:unchecked`).
+stopped while it wrote: read to its last whole row), `r.hashes` (each part's hash: `:ok`, `:wrong` or `:unchecked`),
+`r.edits` (the marks that changes left, oldest first) and `r.edited` (whether its data was changed since the run).
 
 A table (Tables.jl) of its first table's columns; `results_table(r, id)` gives another.
 """
@@ -130,6 +131,8 @@ struct Results
     parameters::Vector{NamedTuple}
     log::Vector{NamedTuple}
     hashes::OrderedDict{String, Symbol}
+    edits::Vector{TomlTable}
+    edited::Bool
 end
 
 Base.show(io::IO, r::Results) = print(io, "Results(", repr(r.container.source), ": ", length(r.tables), " tables, ",
@@ -159,6 +162,7 @@ function load_results(path::AbstractString)
     m = c.manifest
     section = sub_table(m, "results")
     get_s(k) = (v = get(m, k, nothing); v isa String ? v : nothing)
+    edits = edit_marks(m)
     tables = OrderedDict{String, TomlTable}(t["id"] => t for t in results_items(m, "table") if t isa AbstractDict && haskey(t, "id"))
     signals = OrderedDict{String, TomlTable}(s["id"] => s for s in results_items(m, "signal")
                                              if s isa AbstractDict && haskey(s, "id") && get(s, "type", "f64") in RESULTS_TYPES)
@@ -167,7 +171,7 @@ function load_results(path::AbstractString)
                 sub_table(section, "solver"), results_items(m, "view"), tables, signals, c.state, c.stopped,
                 copy(c.unknown), Dict{String, OrderedDict{String, Vector}}(),
                 part_rows(c, "events.csv", ("t",)), part_rows(c, "parameters.csv", ()), part_rows(c, "log.csv", ("t",)),
-                hashes)
+                hashes, edits, is_edited(edits))
     for (id, t) in tables
         haskey(c.parts, get(t, "part", "")) && read_columns!(r, id)
     end
@@ -411,6 +415,45 @@ function uses_results_1_1(m::AbstractDict)
     false
 end
 
+const LOG_FIRST, LOG_LAST = 10_000, 1_000
+
+# log.csv as it is written: its first lines, and the last ones past them, each with its wall time
+mutable struct LogLines
+    io::IO
+    lines::Int
+    head::Int                              # where the first LOG_FIRST lines end
+    after::Int                             # the lines past them that are in the file
+    last::Vector{Tuple{Union{Nothing, String}, String}}
+    left_out::Int
+    left_out_wall::Union{Nothing, String}
+end
+LogLines(io::IO) = LogLines(io, 0, 0, 0, [], 0, nothing)
+
+function add_line!(log::LogLines, wall, line)
+    write(log.io, line)
+    log.lines += 1
+    log.lines == LOG_FIRST && (log.head = position(log.io))
+    log.lines <= LOG_FIRST && return
+    log.after += 1
+    push!(log.last, (wall, line))
+    if length(log.last) > LOG_LAST
+        log.left_out == 0 && (log.left_out_wall = first(log.last)[1])
+        log.left_out += 1
+        popfirst!(log.last)
+    end
+    log.after > 2 * LOG_LAST && cut_log!(log)  # the file stays near its final size while a program goes on writing
+    nothing
+end
+
+own_line(log::LogLines, wall, text) = write(log.io, format_row((wall, nothing, "info", "log", text)))
+
+function cut_log!(log::LogLines)
+    truncate(seek(log.io, log.head), log.head)
+    own_line(log, log.left_out_wall, "$(log.left_out) lines left out")
+    foreach(((_, line),) -> write(log.io, line), log.last)
+    log.after = length(log.last) + 1
+end
+
 mutable struct ResultsWriter
     manifest::TomlTable
     caller_kind_version::Bool
@@ -418,6 +461,12 @@ mutable struct ResultsWriter
     copied::Int
     tables::OrderedDict{String, TableRows}
     w::PbrWriter
+    event_signals::Bool
+    log::Union{Nothing, LogLines}
+    removed::Int                           # the secrets left out, and the wall time of the first one's line
+    removed_wall::Union{Nothing, String}
+    key_open::Bool                         # a private key goes on in the log's next line
+    not_copied::Vector{String}             # the sources that hold a key
 end
 
 function _require_results_1_1!(w::ResultsWriter, reason::AbstractString)
@@ -445,7 +494,27 @@ function ResultsWriter(target::AbstractString, manifest = nothing; copy_limit::I
     get!(() -> Any[], section, "table")
     get!(() -> Any[], section, "signal")
     results_doubles!(m)
-    ResultsWriter(m, caller_kv, copy_limit, 0, OrderedDict{String, TableRows}(), PbrWriter(target, m; kind = RESULTS))
+    removed = without_secrets!(m)
+    ResultsWriter(m, caller_kv, copy_limit, 0, OrderedDict{String, TableRows}(), PbrWriter(target, m; kind = RESULTS),
+                  false, nothing, removed, nothing, false, String[])
+end
+
+# The solver's settings without secrets: a program's own values go into them. How many were removed
+function without_secrets!(m::TomlTable)
+    solver, removed = sub_table(sub_table(m, "results"), "solver"), 0
+    for (k, v) in solver
+        v isa AbstractString || continue
+        solver[k], n = remove_secret_value(v, k)
+        removed += n
+    end
+    removed
+end
+
+# The manifest as it is now, to the file being written
+function say_manifest!(w::ResultsWriter)
+    w.removed += without_secrets!(w.manifest)
+    w.w.manifest = w.manifest
+    write_manifest(w.w)
 end
 
 function table_entry!(w::ResultsWriter, table_id)
@@ -504,8 +573,7 @@ function open_table(w::ResultsWriter, table_id::AbstractString, ids)
     haskey(entry, "part") || (entry["part"] = "tables/$table_id.csv")
     rows = TableRows(entry, ids, types, append_part(w.w, entry["part"]; type = "text/csv", role = "table"))
     w.tables[table_id] = rows
-    w.w.manifest = w.manifest
-    write_manifest(w.w)
+    say_manifest!(w)
     rows
 end
 
@@ -528,8 +596,8 @@ end
 
 """
 `add_source!(w, path, data; copied = nothing, role = nothing)`: a source that made the run (container.md 4.1): its hash
-and size in its `[[source]]` (added with `role` when the manifest has none for `path`); plain text is copied in, up to
-the writer's limit, to `copied` (`sources/<path>` by default).
+and size in its `[[source]]` (added with `role` when the manifest has none for `path`); plain text without a key in it is
+copied in, up to the writer's limit, to `copied` (`sources/<path>` by default).
 """
 function add_source!(w::ResultsWriter, path::AbstractString, data; copied = nothing, role = nothing)
     bytes = data isa AbstractString ? Vector{UInt8}(codeunits(data)) : Vector{UInt8}(data)
@@ -545,7 +613,12 @@ function add_source!(w::ResultsWriter, path::AbstractString, data; copied = noth
     end
     entry["sha256"] = "sha256:" * bytes2hex(SHA.sha256(bytes))
     entry["bytes"] = length(bytes)
-    if is_plain_text(bytes) && w.copied + length(bytes) <= w.copy_limit
+    fits = is_plain_text(bytes) && w.copied + length(bytes) <= w.copy_limit
+    if fits && holds_key(bytes)
+        push!(w.not_copied, String(path))
+        fits = false
+    end
+    if fits
         entry["copied"] = something(copied, source_copy(path))
         w.copied += length(bytes)
         add_part!(w.w, entry["copied"], bytes; type = media_type(path), role = "source")
@@ -555,98 +628,125 @@ function add_source!(w::ResultsWriter, path::AbstractString, data; copied = noth
     w
 end
 
+# Rows of a part, its header before the first ones: more may follow
 function write_rows!(w::ResultsWriter, path, role, header, rows, cell)
+    begun = haskey(w.w.open, path)
     io = append_part(w.w, path; type = "text/csv", role)
-    write(io, format_row(header))
+    begun || write(io, format_row(header))
     for row in rows
         write(io, format_row(cell(h, row_get(row, h)) for h in header))
     end
+    flush(io)
 end
 row_get(row::AbstractDict, h) = haskey(row, h) ? row[h] : get(row, Symbol(h), nothing)
 row_get(row::NamedTuple, h) = get(row, Symbol(h), nothing)
 text_cell(v) = v === nothing || v === missing ? nothing : string(v)
 
-"""`write_events!(w, rows)`: events.csv, rows (NamedTuples, Dicts or Events) of `t`, `kind`, `name`, `value`, `note` (and optional `signal`)."""
+is_blank(v) = v === nothing || v === missing || (v isa AbstractString && isempty(v))
+
+"""`write_events!(w, rows)`: events.csv, rows (NamedTuples, Dicts or Events) of `t`, `kind`, `name`, `value`, `note` (and optional `signal`); more may follow."""
 function write_events!(w::ResultsWriter, rows)
-    materialized = collect(rows)
-    has_signal = any(materialized) do row
-        v = _event_field(row, "signal")
-        v !== nothing && v !== missing && !(v isa AbstractString && isempty(v))
+    rows = collect(rows)
+    if !w.event_signals && any(row -> !is_blank(_event_field(row, "signal")), rows)
+        _require_results_1_1!(w, "events.csv signal column")
+        w.event_signals = true
+        say_manifest!(w)  # a run that stops must say 1.1 before the column is there
+        if haskey(w.w.open, "events.csv")  # the column comes to the rows written before it
+            io = w.w.open["events.csv"]
+            flush(io)
+            before = collect(CsvRows(IOBuffer(read(joinpath(w.w.folder, "events.csv"))), "events.csv"))
+            truncate(seekstart(io), 0)
+            write(io, format_row(EVENTS_HEADER_SIGNAL))
+            foreach(row -> write(io, format_row([row; nothing])), before)
+        end
     end
-    has_signal && _require_results_1_1!(w, "events.csv signal column")
-    header = has_signal ? EVENTS_HEADER_SIGNAL : EVENTS_HEADER
-    io = append_part(w.w, "events.csv"; type = "text/csv", role = "events")
-    write(io, format_row(header))
-    for row in materialized
-        write(io, format_row(
-            if h == "t"
-                format_typed(_event_field(row, h), "f64")
-            elseif h == "signal"
-                v = _event_field(row, h)
-                (v === nothing || v === missing || (v isa AbstractString && isempty(v))) ? nothing : string(v)
-            else
-                text_cell(_event_field(row, h))
-            end
-            for h in header
-        ))
-    end
+    cells = [OrderedDict(h => _event_field(row, h) for h in EVENTS_HEADER_SIGNAL) for row in rows]
+    write_rows!(w, "events.csv", "events", w.event_signals ? EVENTS_HEADER_SIGNAL : EVENTS_HEADER, cells,
+                (h, v) -> h == "t" ? format_typed(v, "f64") : h == "signal" && is_blank(v) ? nothing : text_cell(v))
 end
 
 _event_field(e::Event, h::AbstractString) =
     h == "t" ? e.t : h == "kind" ? e.kind : h == "name" ? e.name : h == "value" ? e.value : h == "note" ? e.note : nothing
 _event_field(row, h::AbstractString) = row_get(row, h)
 
+# Each parameter with its type and its value spelt as that type: a number given as its text too
 function _normalize_parameters(rows)
-    map(rows) do row
+    map(collect(rows)) do row
         d = OrderedDict{String, Any}(string(k) => v for (k, v) in pairs(row))
         v = get(d, "value", nothing)
-        if v !== nothing && v !== missing && !(v isa AbstractString)
-            ty = something(get(d, "type", nothing), v isa Bool ? "bool" : v isa Integer ? "i64" : "f64")
-            d["type"], d["value"] = ty, format_typed(v, ty)
-        end
-        get(d, "type", nothing) === nothing && (d["type"] = "text")
+        v === missing && (v = nothing)
+        given = get(d, "type", nothing)
+        ty = d["type"] = !is_blank(given) ? String(given) : v === nothing || v isa AbstractString ? "text" :
+                         v isa Bool ? "bool" : v isa Integer ? "i64" : "f64"
+        d["value"] = v === nothing ? nothing : ty in RESULTS_TYPES && ty != "text" ?
+                     format_typed(v isa AbstractString ? decode_cell(v, ty) : v, ty) : string(v)
         d
     end
 end
 
 """
-`write_parameters!(w, rows)`: parameters.csv, rows of `kind`, `name`, `value`, `type`, `unit`, `path`, `description`. A
-value that isn't text is spelt as its type (given, or `f64` for a float, `i64` for an integer, `bool` for a Bool).
+`write_parameters!(w, rows)`: parameters.csv, rows of `kind`, `name`, `value`, `type`, `unit`, `path`, `description`; more
+may follow. A value that isn't text is spelt as its type (given, or `f64` for a float, `i64` for an integer, `bool` for a
+Bool); a secret is removed.
 """
 function write_parameters!(w::ResultsWriter, rows)
-    write_rows!(w, "parameters.csv", "parameters", PARAMETERS_HEADER, _normalize_parameters(rows), (h, v) -> text_cell(v))
-end
-
-const LOG_FIRST, LOG_LAST = 10_000, 1_000
-
-function _normalize_log_rows(rows)
-    rows = collect(rows)
-    if length(rows) > LOG_FIRST + LOG_LAST
-        n = length(rows) - LOG_FIRST - LOG_LAST
-        gap = (wall = row_get(rows[LOG_FIRST + 1], "wall"), t = nothing, level = "info", source = "log", text = "$n lines left out")
-        rows = [rows[1:LOG_FIRST]; gap; rows[end-LOG_LAST+1:end]]
+    rows = _normalize_parameters(rows)
+    for d in rows
+        (d["type"] == "text" && d["value"] !== nothing) || continue
+        d["value"], n = remove_secret_value(d["value"], something(text_cell(get(d, "name", nothing)), ""))
+        w.removed += n
     end
-    rows
+    write_rows!(w, "parameters.csv", "parameters", PARAMETERS_HEADER, rows, (h, v) -> text_cell(v))
 end
 
 """
 `write_log!(w, rows)`: log.csv, rows of `wall` (a `DateTime` in UTC, or its RFC 3339 text), `t`, `level`, `source`,
-`text`. At most the first 10 000 rows and the last 1 000, a row between them saying how many were left out
-(container.md 4.5).
+`text`; more may follow. Secrets are removed, and past 11 000 lines the first 10 000 and the last 1 000 are kept, a line
+between them saying how many were left out (container.md 4.5, 5.6).
 """
 function write_log!(w::ResultsWriter, rows)
-    rows = _normalize_log_rows(rows)
-    write_rows!(w, "log.csv", "log", LOG_HEADER, rows, (h, v) ->
-        v === nothing || v === missing ? nothing : h == "wall" ? format_time(v) : h == "t" ? format_typed(v, "f64") : string(v))
+    log = log_lines!(w)
+    for row in rows
+        wall, t, level, source, text = (row_get(row, h) for h in LOG_HEADER)
+        wall, n = is_blank(wall) ? nothing : format_time(wall), 0
+        source, text = text_cell(source), text_cell(text)
+        source === nothing || ((source, n, _) = remove_secrets(source))
+        if text !== nothing
+            text, k, w.key_open = remove_secrets(text, w.key_open)
+            n += k
+        end
+        n > 0 && w.removed_wall === nothing && (w.removed_wall = wall)
+        w.removed += n
+        add_line!(log, wall, format_row((wall, format_typed(t, "f64"), text_cell(level), source, text)))
+    end
+    flush(log.io)
 end
 
-"""`close(w::ResultsWriter; form = :zip)`: every table's `rows` in the manifest, then the container closed (`PbrWriter`)."""
+function log_lines!(w::ResultsWriter)
+    if w.log === nothing
+        io = append_part(w.w, "log.csv"; type = "text/csv", role = "log")
+        write(io, format_row(LOG_HEADER))
+        w.log = LogLines(io)
+    end
+    w.log
+end
+
+"""`close(w::ResultsWriter; form = :zip)`: every table's `rows` in the manifest, the log's last lines, then the container closed (`PbrWriter`)."""
 function Base.close(w::ResultsWriter; form::Symbol = :zip)
     for rows in values(w.tables)
         rows.entry["rows"] = rows.rows
     end
     uses_results_1_1(w.manifest) && _require_results_1_1!(w, "Results 1.1 signal keys (labels, start_date)")
-    w.w.manifest = w.manifest
+    say_manifest!(w)
+    if w.removed > 0 || !isempty(w.not_copied)
+        log_lines!(w)
+    end
+    w.log === nothing || w.log.left_out == 0 || cut_log!(w.log)
+    created = format_time(w.manifest["created"])
+    for path in w.not_copied
+        own_line(w.log, created, "$path not copied: it holds what looks like a key")
+    end
+    w.removed > 0 && own_line(w.log, something(w.removed_wall, created), "$(w.removed) secret$(w.removed == 1 ? "" : "s") removed")
     close(w.w; form)
 end
 
@@ -857,7 +957,7 @@ function _write_results_service(sock::AbstractString, path::AbstractString, m_in
         # Log
         if log !== nothing
             log_rows = Any[]
-            for row in _normalize_log_rows(log)
+            for row in log
                 wall = row_get(row, "wall")
                 t_val = row_get(row, "t")
                 push!(log_rows, OrderedDict{String, Any}(
@@ -1160,22 +1260,47 @@ function save_results(path::AbstractString, table; units = nothing, title = noth
 end
 
 """
-    rewrite_results(source, target; title, description, views, add_view, form = :zip)
+    rewrite_results(source, target; title, description, views, add_view, form = :zip, app = "script", app_version, note)
 
 Write a results file again with its title, description or views changed, keeping every part, key and column it
-doesn't know as it was (container.md 5.1): `views` replaces them all, `add_view` appends one.
+doesn't know as it was (container.md 5.1): `views` replaces them all, `add_view` appends one; an empty title,
+description or list of views removes it. The change leaves a mark in the file (container.md 2.8), which `r.edits` lists:
+`app` made it, and `note` is the person's own words. Where nothing changes, nothing is written.
 """
 function rewrite_results(source::AbstractString, target::AbstractString; title = nothing, description = nothing,
-                         views = nothing, add_view = nothing, form::Symbol = :zip)
-    edit(m) = begin
-        title === nothing || (m["title"] = String(title))
-        description === nothing || (m["description"] = String(description))
-        section = get!(TomlTable, m, "results")
-        views === nothing || (section["view"] = Any[as_table(v) for v in views])
-        add_view === nothing || push!(get!(() -> Any[], section, "view"), as_table(add_view))
+                         views = nothing, add_view = nothing, form::Symbol = :zip, app::AbstractString = "script",
+                         app_version = nothing, note = nothing)
+    c = read_pbr(source)
+    (c.opens == :kind && c.kind == "results") ||
+        throw(PbrError("$source: a $(c.kind) $(something(c.kind_version, "?")) file, not results $RESULTS_KIND_VERSION"))
+    c.stopped && throw(PbrError("$source is still being written, or stopped: it can't be changed"))
+    m, changed = deepcopy(c.manifest), Tuple{Tuple, String}[]
+    # one key set, or removed when `value` is empty; a change only when the manifest then differs
+    put!(ks, value, word) = begin
+        before = deepcopy(m)
+        put_keys!(m, ks, value)
         results_doubles!(m)
+        if isempty(value)
+            table = length(ks) == 1 ? m : m[ks[1]]
+            delete!(table, ks[end])
+            isempty(table) && delete!(m, ks[1])
+        end
+        isequal(m, before) || push!(changed, (ks, word))
     end
-    rewrite_pbr(source, target; edit, form)
+    title === nothing || put!(("title",), String(title), "title")
+    description === nothing || put!(("description",), String(description), "description")
+    if views !== nothing || add_view !== nothing
+        shown = Any[as_table(v) for v in something(views, results_items(m, "view"))]
+        add_view === nothing || push!(shown, as_table(add_view))
+        put!(("results", "view"), shown, "views")
+    end
+    isempty(changed) && ispath(target) && samefile(source, target) && return target
+    add = isempty(changed) ? Dict{String, Any}() : mark_meta!(c, m, changed; app, app_version, note)
+    rewrite_pbr(source, target; form, add, edit = manifest -> begin
+        empty!(manifest)
+        merge!(manifest, filter(((k, _),) -> !(k in ("format", "state", "part")), m))
+    end)
+    target
 end
 
 # ---- a station's run (SystemRun, FlowRun) ----

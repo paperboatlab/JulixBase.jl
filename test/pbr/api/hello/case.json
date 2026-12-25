@@ -26,6 +26,11 @@
               "served": true
             }
           ],
+          "features": [
+            "difference",
+            "export",
+            "import"
+          ],
           "limits": "@any"
         }
       }

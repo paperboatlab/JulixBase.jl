@@ -1,7 +1,7 @@
 name = "JulixBase"
 uuid = "72d29053-f956-442a-9faf-58a0ffe5c22e"
 authors = ["PaperboatLab"]
-version = "0.4.0"
+version = "0.5.0"
 
 [deps]
 Artifacts = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"

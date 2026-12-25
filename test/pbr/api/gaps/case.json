@@ -1,0 +1,67 @@
+{
+  "about": "Where cells are missing between two samples that thin or the difference gives, one with no value stands at the first missing t, also when the gap is shorter than a bucket.",
+  "root": {
+    "files": {
+      "runs/gaps.pbr": "read/results/gaps/file.pbr"
+    }
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/thin",
+        "query": {
+          "path": "runs/gaps.pbr",
+          "table": "main",
+          "columns": "x",
+          "buckets": "1"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/vnd.paperboat.columns"
+        },
+        "base64": "eyJjb2x1bW5zIjpbeyJpZCI6InQiLCJ0eXBlIjoiZjY0In0seyJpZCI6IngiLCJ0eXBlIjoiZjY0IiwibWlzc2luZyI6dHJ1ZX1dLCJyb3dzIjozLCJmb3IiOiJ4In0KAAAAAAAAAAAAAAAAAAAAQAAAAAAAABxAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABxAAg=="
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/thin",
+        "query": {
+          "path": "runs/gaps.pbr",
+          "table": "main",
+          "columns": "x",
+          "buckets": "4"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/vnd.paperboat.columns"
+        },
+        "base64": "eyJjb2x1bW5zIjpbeyJpZCI6InQiLCJ0eXBlIjoiZjY0In0seyJpZCI6IngiLCJ0eXBlIjoiZjY0IiwibWlzc2luZyI6dHJ1ZX1dLCJyb3dzIjo3LCJmb3IiOiJ4In0KAAAAAAAAAAAAAAAAAADwPwAAAAAAAABAAAAAAAAAEEAAAAAAAAAUQAAAAAAAABhAAAAAAAAAHEAAAAAAAAAAAAAAAAAAAPA/AAAAAAAAAAAAAAAAAAAQQAAAAAAAABRAAAAAAAAAAAAAAAAAAAAcQCQ="
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/difference",
+        "query": {
+          "a": "runs/gaps.pbr",
+          "b": "runs/gaps.pbr",
+          "signal": "x",
+          "buckets": "4"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/vnd.paperboat.columns"
+        },
+        "base64": "eyJjb2x1bW5zIjpbeyJpZCI6InQiLCJ0eXBlIjoiZjY0In0seyJpZCI6IngiLCJ0eXBlIjoiZjY0IiwibWlzc2luZyI6dHJ1ZX1dLCJyb3dzIjo3LCJmb3IiOiJ4In0KAAAAAAAAAAAAAAAAAADwPwAAAAAAAABAAAAAAAAAEEAAAAAAAAAUQAAAAAAAABhAAAAAAAAAHEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACQ="
+      }
+    }
+  ]
+}
