@@ -19,6 +19,7 @@ const PBR_VERSION_READ = "1.1"   # the container's spec this library knows; an e
 const PBR_MAJOR = 1
 const PBR_MANIFEST = "manifest.toml"
 const PBR_MANIFEST_LIMIT = 1 << 20
+const PBR_MARK = ".writer"          # in a run's folder while a writer writes into it (hold_mark); no part
 
 """A container, a part or a value that breaks the container's rules (container.md)."""
 struct PbrError <: Exception
@@ -800,6 +801,7 @@ function folder_entries(source::String, at::String)
         isdir(full) ? walk(full, r) : push!(names, r)
     end
     walk(at, "")
+    filter!(!=(PBR_MARK), names)  # the writer's, no part of the container (container.md 1.6)
     check_paths(names)
     PBR_MANIFEST in names || throw(PbrRefused(:not_container, "no $PBR_MANIFEST in $source"))
     Dict{String, Any}(n => joinpath(at, split(n, '/')...) for n in names)
@@ -1191,6 +1193,29 @@ mutable struct PbrWriter
     parts::OrderedDict{String, TomlTable}        # path → its [[part]] entry, without bytes and sha256
     listed_as_is::OrderedDict{String, TomlTable} # path → an entry kept as it was (a rewrite's parts it doesn't change)
     open::OrderedDict{String, IO}
+    mark::Union{Nothing, Base.Filesystem.File}   # PBR_MARK, while this writer holds its lock
+end
+
+# The mark of a run being written (container.md 1.6): a file in its folder, locked while the writer writes into it, with
+# the computer's name, by which a finder tells a run still written from one that stopped. `nothing` where there is no
+# such lock (Windows, a disk that has none).
+function hold_mark(folder::AbstractString)
+    Sys.iswindows() && return nothing
+    path = joinpath(folder, PBR_MARK)
+    f = Base.Filesystem.open(path, Base.JL_O_WRONLY | Base.JL_O_CREAT | Base.JL_O_EXCL, 0o644)
+    # LOCK_EX (2), waited for: a reader that asks who writes holds the file for a moment
+    if ccall(:flock, Cint, (RawFD, Cint), fd(f), 2) != 0
+        close(f)
+        rm(path; force = true)
+        return nothing
+    end
+    write(f, gethostname())
+    f
+end
+
+function release_mark!(w)
+    w.mark === nothing || close(w.mark)
+    w.mark = nothing
 end
 
 """`as_table(x)`: a manifest table (an `OrderedDict`) from a Dict, a NamedTuple or pairs, its order kept, deeply."""
@@ -1212,7 +1237,8 @@ function PbrWriter(target::AbstractString, manifest; kind::Union{Nothing, PbrKin
     ispath(folder) && throw(PbrError("$folder is there: a write that stopped. Open it (it reads as a container) or remove it"))
     mkpath(folder)
     w = PbrWriter(target, folder, m, kind === nothing ? get(PBR_KINDS, m["kind"], nothing) : kind,
-                  OrderedDict{String, TomlTable}(), OrderedDict{String, TomlTable}(), OrderedDict{String, IO}())
+                  OrderedDict{String, TomlTable}(), OrderedDict{String, TomlTable}(), OrderedDict{String, IO}(),
+                  hold_mark(folder))
     write_manifest(w)
     w
 end
@@ -1304,6 +1330,8 @@ function Base.close(w::PbrWriter; form::Symbol = :zip)
         push!(parts, full)
     end
     write_manifest(w, "complete", parts)
+    w.mark === nothing || rm(joinpath(w.folder, PBR_MARK); force = true)  # before its lock goes: no reader finds it left
+    release_mark!(w)
     parent, name = splitdir(w.target)
     if form == :folder
         if isdir(w.target)  # a folder written again in place: the old one goes once the new one is there
@@ -1326,7 +1354,8 @@ end
 """`abort!(w)`: stop without a file; the folder is removed."""
 function abort!(w::PbrWriter)
     close_parts!(w)
-    rm(w.folder; recursive = true, force = true)
+    rm(w.folder; recursive = true, force = true)  # the mark with it
+    release_mark!(w)
     nothing
 end
 
