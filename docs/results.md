@@ -77,6 +77,11 @@ beside it, itself a readable results file.
 the views and keeps everything else, what this library doesn't know included, as it was. The change leaves a mark in
 the file (container.md 2.8) with who made it, when, your `note` and the values from before, which an app can put back.
 
+In a session of Paperboat (Julix, or a flow that runs Julia), a results file in the project or the session's work folder
+is read and written by Paperboat's own service with the session's rights: a folder that is only read stays so, and a
+run shows while it is written. The files have the same bytes as those the library writes alone, and nothing changes in
+a script.
+
 ## A station's run
 
 `save_results(path, r)` writes a station's run, a `SystemRun` or a `FlowRun` from `simulate`, with what made it:

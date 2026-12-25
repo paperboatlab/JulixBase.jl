@@ -22,7 +22,7 @@ const MADE = (created = PbrTime("2026-12-09T14:42:09Z"), origin = (app = "script
         mark = only(r.edits)  # changes in a row by one app and one person are one mark, which keeps the oldest values
         @test [mark[k] for k in ("app", "app_version", "what", "summary", "note", "undo", "undoable")] ==
               ["script", "2", "meta", "Changed title, views", "a better name", "edits/1.ndjson", true]
-        @test occursin(r"^(unknown|[^@]+@[^@]+)$", mark["by"]) && mark["via"] == "JulixBase $(pkgversion(JulixBase))"
+        @test occursin(r"^(unknown|[^@]+@[^@]+)$", mark["by"]) && startswith(mark["via"], haskey(ENV, "PAPERBOAT_PBR") ? "paperboatd " : "JulixBase $(pkgversion(JulixBase))")
         @test abs(Dates.now(Dates.UTC) - DateTime(mark["at"])) < Dates.Minute(5)
         c = read_pbr(path)
         @test String(read_part(c, "edits/1/manifest.toml")) == "absent = [\"results.view\"]\ntitle = \"Run\"\n"
@@ -72,7 +72,7 @@ end
             w = ResultsWriter(path, MADE)
             for i in 0:700:lines-1
                 write_log!(w, [(wall = "2026-12-09T14:42:$(10 + n ÷ 1000)Z", level = "info", text = "line $n") for n in i:min(lines, i + 700)-1])
-                most = max(most, countlines(joinpath(w.w.folder, "log.csv")))
+                most = max(most, countlines(joinpath(tmp, ".$lines.pbr.writing", "log.csv")))
             end
             close(w)
             @test most <= 1 + 10_000 + 2_001  # its file stays near its final size
@@ -138,7 +138,7 @@ end
         write_table!(w, "main", (t = [0.0], x = [2.0]))
         write_events!(w, [(t = 0.0, kind = "mode", name = "a, b")])
         write_events!(w, (e for e in [(t = 0.5, kind = "when", name = "step", signal = "x")]))
-        @test read_pbr(w.w.folder).kind_version == "1.1"  # said before the column is there
+        @test read_pbr(joinpath(tmp, ".a.pbr.writing")).kind_version == "1.1"  # said before the column is there
         write_events!(w, [Event(1.0, "stop"; kind = "stop")])
         close(w)
         r = load_results(path)

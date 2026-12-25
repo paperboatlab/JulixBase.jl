@@ -1,282 +1,197 @@
-# Client for the paperboat-pbr/0 service over a Unix domain socket (or Windows named pipe),
-# activated when `PAPERBOAT_PBR` is set in the environment (paperboat docs/pbr/api.md).
-#
-# Standalone reading and writing (src/pbr.jl, src/results.jl) stay unchanged when `PAPERBOAT_PBR`
-# is unset; both paths produce identical bytes.
+# A session's own way to the pbr service (paperboat's docs/pbr/api.md 1.1): the socket PAPERBOAT_PBR names, which reaches
+# the session's project and its work folder with the session's rights. Where there is none, or it has no service behind
+# it, or a file is elsewhere, the library reads and writes by itself.
 
-pbr_socket() = strip(get(ENV, "PAPERBOAT_PBR", ""))
-has_pbr_service() = !isempty(pbr_socket())
+"""No service answers on the session's socket."""
+struct ServiceGone <: Exception
+    msg::String
+end
+Base.showerror(io::IO, e::ServiceGone) = print(io, "ServiceGone: ", e.msg)
 
-# Convert a caller's path into a root-relative path with '/' separators for the pbr service.
-function service_relpath(path::AbstractString)
-    p = replace(String(path), '\\' => '/')
-    if isabspath(path)
-        rel = try
-            relpath(abspath(path), pwd())
-        catch
-            String(path)
-        end
-        rel = replace(rel, '\\' => '/')
-        if !startswith(rel, "../") && rel != ".." && !isabspath(rel)
-            p = rel
-        end
-    end
-    while startswith(p, "./")
-        p = p[3:end]
-    end
-    p
+"""A file the session's socket reaches: its `root` there and its `path` in it; `given` is as the caller has it."""
+struct ServiceFile
+    socket::String
+    root::String
+    path::String
+    given::String
 end
 
-function _url_encode(s::AbstractString)
-    io = IOBuffer()
-    for b in codeunits(String(s))
-        if (UInt8('A') <= b <= UInt8('Z')) || (UInt8('a') <= b <= UInt8('z')) ||
-           (UInt8('0') <= b <= UInt8('9')) || b in (UInt8('-'), UInt8('.'), UInt8('_'), UInt8('~'))
-            write(io, b)
-        else
-            print(io, '%', uppercase(string(b; base = 16, pad = 2)))
-        end
-    end
-    String(take!(io))
+function url_encoded(s::AbstractString)
+    kept(b) = b < 0x80 && (isletter(Char(b)) || isdigit(Char(b)) || Char(b) in "-._~")
+    join(kept(b) ? Char(b) : "%" * uppercase(string(b; base = 16, pad = 2)) for b in codeunits(s))
 end
 
-function _query_string(params)
-    join(("$(_url_encode(string(k)))=$(_url_encode(string(v)))" for (k, v) in params), '&')
-end
-
-function _read_line_crlf(io::IO)
-    line = readline(io; keep = false)
-    endswith(line, '\r') ? chop(line) : line
-end
-
-function _read_chunked_body(io::IO)
-    out = IOBuffer()
-    while true
-        line = _read_line_crlf(io)
-        semi = findfirst(';', line)
-        hex = strip(semi === nothing ? line : line[1:semi-1])
-        n = parse(Int, hex; base = 16)
-        if n == 0
-            # consume trailing headers until the blank line
-            while !eof(io)
-                isempty(_read_line_crlf(io)) && break
-            end
-            break
+"""
+`ask(file, method, route; query, body, type, headers) -> Vector{UInt8}`: the service's answer; its error is the one the
+library alone would throw for it.
+"""
+function ask(file::ServiceFile, method, route; query = (), body = nothing, type = "application/json", headers = ())
+    query = isempty(file.root) ? collect(query) : ["root" => file.root; query...]
+    body = body isa AbstractDict ? JSON3.write(body) : body
+    status, answer = try
+        io = Sockets.connect(file.socket)
+        try
+            ask_http(io, method, "/pbr/0/$route?" * join(("$k=$(url_encoded(v))" for (k, v) in query), '&'), body, type, headers)
+        finally
+            close(io)
         end
-        chunk = read(io, n)
-        length(chunk) == n || throw(PbrError("pbr service: truncated chunked response"))
-        write(out, chunk)
-        # consume CRLF terminating the chunk
-        _read_line_crlf(io)
-    end
-    take!(out)
-end
-
-function pbr_http_request(sock::AbstractString, method::AbstractString, route::AbstractString;
-                          query = Pair{String, String}[],
-                          body::Union{Nothing, Vector{UInt8}, AbstractString} = nothing,
-                          content_type::Union{Nothing, AbstractString} = nothing,
-                          extra_headers = Pair{String, String}[])
-    target = "/pbr/0/" * route * (isempty(query) ? "" : "?" * _query_string(query))
-    bytes = body === nothing ? UInt8[] : body isa AbstractString ? Vector{UInt8}(codeunits(body)) : body
-    io = Sockets.connect(sock)
-    try
-        hdr = IOBuffer()
-        print(hdr, method, ' ', target, " HTTP/1.1\r\n")
-        print(hdr, "Host: localhost\r\n")
-        print(hdr, "Connection: close\r\n")
-        if method in ("POST", "PUT", "PATCH", "DELETE")
-            print(hdr, "Paperboat-Pbr: 0\r\n")
-        end
-        if content_type !== nothing
-            print(hdr, "Content-Type: ", content_type, "\r\n")
-        end
-        if !isempty(bytes) || method in ("POST", "PUT", "PATCH")
-            print(hdr, "Content-Length: ", length(bytes), "\r\n")
-        end
-        for (k, v) in extra_headers
-            print(hdr, k, ": ", v, "\r\n")
-        end
-        print(hdr, "\r\n")
-        write(io, take!(hdr))
-        isempty(bytes) || write(io, bytes)
-        flush(io)
-
-        status_line = _read_line_crlf(io)
-        m = match(r"^HTTP/\d+\.\d+\s+(\d{3})", status_line)
-        m === nothing && throw(PbrError("pbr service: bad HTTP response: $(repr(status_line))"))
-        status = parse(Int, m.captures[1])
-
-        headers = Dict{String, String}()
-        while !eof(io)
-            line = _read_line_crlf(io)
-            isempty(line) && break
-            colon = findfirst(':', line)
-            colon === nothing && continue
-            k = lowercase(strip(line[1:colon-1]))
-            v = strip(line[colon+1:end])
-            headers[k] = v
-        end
-
-        resp_body = if occursin("chunked", lowercase(get(headers, "transfer-encoding", "")))
-            _read_chunked_body(io)
-        elseif haskey(headers, "content-length")
-            n = parse(Int, strip(headers["content-length"]))
-            n == 0 ? UInt8[] : read(io, n)
-        else
-            read(io)
-        end
-        return (status = status, headers = headers, body = resp_body)
-    finally
-        close(io)
-    end
-end
-
-function _pbr_service_error(status::Int, body::Vector{UInt8})
-    code = ""
-    msg = String(copy(body))
-    part = nothing
-    try
-        parsed = JSON3.read(msg)
-        if parsed isa AbstractDict && haskey(parsed, :error)
-            err = parsed[:error]
-            code = string(get(err, :code, ""))
-            msg = string(get(err, :message, msg))
-            p = get(err, :part, nothing)
-            part = p === nothing ? nothing : string(p)
-        end
-    catch
-    end
-    if code == "path"
-        throw(PbrRefused(:path, msg; path = part))
-    elseif code == "version" && occursin("container", lowercase(msg))
-        throw(PbrRefused(:version, msg))
-    elseif code == "refused"
-        throw(PbrRefused(:refused, msg; path = part))
-    elseif code == "invalid" && occursin("not a zip", lowercase(msg))
-        throw(PbrRefused(:not_container, msg))
-    end
-    throw(PbrError(isempty(code) ? "pbr service error ($status): $msg" : "$code: $msg"))
-end
-
-function _pbr_service_ok(resp)
-    200 <= resp.status < 300 || _pbr_service_error(resp.status, resp.body)
-    resp
-end
-
-# Convert manifest / record values to paperboat-pbr/0 JSON values (api.md 1.3).
-const _PBR_SAFE_INT = Int64(1) << 53
-
-function _pbr_json_value(v)
-    v === nothing && return nothing
-    v === missing && return nothing
-    v isa Bool && return v
-    if v isa Integer
-        i = Int64(v)
-        return (-_PBR_SAFE_INT <= i <= _PBR_SAFE_INT) ? i : string(i)
-    end
-    if v isa AbstractFloat
-        x = Float64(v)
-        isnan(x) && return "NaN"
-        isinf(x) && return x > 0 ? "Inf" : "-Inf"
-        return x
-    end
-    (v isa PbrTime || v isa DateTime) && return format_time(v)
-    v isa Date && return Dates.format(v, dateformat"yyyy-mm-dd")
-    v isa Symbol && return String(v)
-    v isa AbstractString && return String(v)
-    if v isa AbstractDict
-        return OrderedDict{String, Any}(string(k) => _pbr_json_value(val) for (k, val) in v)
-    end
-    if v isa NamedTuple
-        return OrderedDict{String, Any}(string(k) => _pbr_json_value(val) for (k, val) in pairs(v))
-    end
-    if v isa AbstractVector || v isa Tuple
-        return Any[_pbr_json_value(x) for x in v]
-    end
-    string(v)
-end
-
-function _pbr_service_post_json(sock::AbstractString, route::AbstractString, payload;
-                                query = Pair{String, String}[])
-    resp = pbr_http_request(sock, "POST", route; query,
-                            body = JSON3.write(_pbr_json_value(payload)),
-                            content_type = "application/json")
-    _pbr_service_ok(resp)
-    isempty(resp.body) ? OrderedDict{String, Any}() : JSON3.read(String(resp.body))
-end
-
-# Read a PbrContainer + per-part hashes via paperboat-pbr/0 (GET manifest?as=toml, parts, part).
-function read_pbr_service(sock::AbstractString, path::AbstractString)
-    rel = service_relpath(path)
-    m_resp = _pbr_service_ok(pbr_http_request(sock, "GET", "manifest";
-                                              query = ["path" => rel, "as" => "toml"]))
-    raw_manifest = m_resp.body
-    length(raw_manifest) > PBR_MANIFEST_LIMIT && throw(PbrRefused(:not_container, "$PBR_MANIFEST is over 1 MiB"))
-    m = try
-        read_toml(String(copy(raw_manifest)))
     catch e
-        e isa PbrError || rethrow()
-        throw(PbrRefused(:not_container, "$PBR_MANIFEST is not TOML: $(e.msg)"))
+        e isa Union{Base.IOError, EOFError, SystemError} || rethrow()
+        throw(ServiceGone("the pbr service went away: $(sprint(showerror, e))"))
     end
-    get(m, "format", nothing) == "paperboat" ||
-        throw(PbrRefused(:not_container, "$PBR_MANIFEST does not say format = \"paperboat\""))
-    major, _ = major_minor(get(m, "version", nothing), "version")
-    major > PBR_MAJOR &&
-        throw(PbrRefused(:version, "container $(m["version"]): this reader knows $PBR_VERSION_READ; a newer Paperboat reads it";
-                         needs = m["version"]))
-    get(m, "kind", nothing) isa String || throw(PbrRefused(:not_container, "$PBR_MANIFEST has no kind"))
-    kind, state, kind_version = m["kind"], get(m, "state", nothing), get(m, "kind_version", nothing)
-    known = get(PBR_KINDS, kind, nothing)
-    kind_major = major_minor(kind_version, "kind_version")[1]
-    spec = known !== nothing && kind_major == known.major ? known : nothing
-
-    p_resp = _pbr_service_ok(pbr_http_request(sock, "GET", "parts"; query = ["path" => rel]))
-    p_json = JSON3.read(String(p_resp.body))
-
-    listed_map = Dict{String, TomlTable}()
-    for p in get(m, "part", Any[])
-        p isa AbstractDict && get(p, "path", nothing) isa String && (listed_map[p["path"]] = p)
+    status == 200 && return answer
+    code, message = try
+        error = JSON3.read(answer).error
+        String(error.code), String(error.message)
+    catch
+        "io", "the pbr service answered $status"
     end
-
-    parts = OrderedDict{String, PbrPart}()
-    hashes = OrderedDict{String, Symbol}()
-    entries = Dict{String, Any}(PBR_MANIFEST => raw_manifest)
-
-    part_items = get(p_json, :parts, Any[])
-    part_paths = String[string(item[:path]) for item in part_items]
-    by_path = Dict{String, Any}(string(item[:path]) => item for item in part_items)
-    sort!(part_paths; by = codeunits)
-    for n in part_paths
-        item = by_path[n]
-        is_listed = Bool(get(item, :listed, haskey(listed_map, n)))
-        entry = get(listed_map, n, TomlTable())
-        parts[n] = PbrPart(n, is_listed, entry)
-        h_str = string(get(item, :hash, "unchecked"))
-        hashes[n] = h_str == "ok" ? :ok : h_str == "wrong" ? :wrong : :unchecked
-    end
-
-    # Fetch CSV parts needed for results tables, events, parameters, log.
-    needed = Set{String}()
-    if spec !== nothing && kind == "results"
-        sec = get(m, "results", nothing)
-        if sec isa AbstractDict
-            for t in get(sec, "table", Any[])
-                t isa AbstractDict && haskey(t, "part") && push!(needed, string(t["part"]))
-            end
-        end
-        for aux in ("events.csv", "parameters.csv", "log.csv")
-            haskey(parts, aux) && push!(needed, aux)
-        end
-    end
-    for p in needed
-        haskey(parts, p) || continue
-        resp = _pbr_service_ok(pbr_http_request(sock, "GET", "part"; query = ["path" => rel, "part" => p]))
-        entries[p] = resp.body
-    end
-
-    c = PbrContainer(String(path), :service, nothing, entries, m, kind, m["version"], kind_version, state,
-                     state == "writing", spec === nothing ? :container : :kind, spec, parts, String[])
-    append!(c.unknown, container_unknown(c))
-    c, hashes
+    status == 503 && throw(ServiceGone(message))
+    code == "refused" && throw(Base.IOError("$(file.given): $message", Base.UV_EACCES))
+    code == "missing" && throw(SystemError("$(file.given): $message", Libc.ENOENT))
+    code == "io" && throw(Base.IOError("$(file.given): $message", Base.UV_EIO))
+    throw(PbrError("$(file.given): $message"))
 end
+
+"""A route that takes the file's path."""
+ask_of(file::ServiceFile, method, route; query = (), rest...) = ask(file, method, route; query = ["path" => file.path; query...], rest...)
+
+# One request and its answer, on a connection of its own; an answer that breaks off is an EOFError, never a short one
+function ask_http(io, method, target, body, type, headers)
+    bytes = body === nothing ? UInt8[] : codeunits_of(body)
+    lines = ["$method $target HTTP/1.1", "Host: localhost", "Connection: close", "Paperboat-Pbr: 0", "Content-Length: $(length(bytes))"]
+    body === nothing || push!(lines, "Content-Type: $type")
+    append!(lines, ["$k: $v" for (k, v) in headers])
+    write(io, join(lines, "\r\n"), "\r\n\r\n", bytes)
+    line() = eof(io) ? throw(EOFError()) : readuntil(io, "\r\n")
+    said = match(r"^HTTP/1\.[01] ([0-9]{3})", line())
+    said === nothing && throw(EOFError())
+    fields = Dict{String, String}()
+    while (field = line()) != ""
+        name, value = split(field, ':'; limit = 2)
+        fields[lowercase(name)] = strip(value)
+    end
+    whole(n) = (part = read(io, n); length(part) == n ? part : throw(EOFError()))
+    answer = UInt8[]
+    if lowercase(get(fields, "transfer-encoding", "")) == "chunked"
+        while (n = parse(Int, first(split(line(), ';')); base = 16)) > 0
+            append!(answer, whole(n))
+            line()
+        end
+    else
+        answer = whole(parse(Int, get(fields, "content-length", "0")))
+    end
+    parse(Int, said[1]), answer
+end
+codeunits_of(body::AbstractString) = Vector{UInt8}(codeunits(body))
+codeunits_of(body) = body
+
+const APPS_OWN = (".paperboat", ".malachite")  # in a project: the service refuses a file there
+const SERVICE_ROOTS = Dict{String, Tuple{Any, Vector{NTuple{2, String}}}}()  # by socket: (which one is there, its roots)
+const SERVICE_ROOTS_LOCK = ReentrantLock()
+
+# The socket's roots, (folder, name), a folder in another one first: the work folder may be in the project
+function service_roots(socket::String)
+    lock(SERVICE_ROOTS_LOCK) do
+        at = stat(socket)
+        there = (at.inode, at.ctime)
+        if get(SERVICE_ROOTS, socket, (nothing,))[1] != there
+            hello = JSON3.read(ask(ServiceFile(socket, "", "", socket), "GET", "hello"))
+            roots = [(realpath(String(r.dir)), String(r.root)) for r in get(hello, :roots, ()) if haskey(r, :dir) && isdir(String(r.dir))]
+            SERVICE_ROOTS[socket] = there, sort!(roots; by = r -> -ncodeunits(r[1]))
+        end
+        SERVICE_ROOTS[socket][2]
+    end
+end
+
+"""
+`service_file(path; last_link = false)`: the `ServiceFile` at `path` when the session's socket reaches it, else `nothing`.
+`last_link`: a link at `path` itself is followed, as reading a file does; one that is written over is replaced.
+"""
+function service_file(path::AbstractString; last_link = false)
+    socket = String(strip(get(ENV, "PAPERBOAT_PBR", "")))
+    isempty(socket) && return nothing
+    given = joinpath(splitpath(abspath(path)))  # without a slash at its end
+    at = last_link ? resolved_path(given) : joinpath(resolved_path(dirname(given)), basename(given))
+    (endswith(at, ".pbr") || endswith(at, ".pbr.writing")) || return nothing
+    roots = try
+        service_roots(socket)
+    catch e
+        e isa Union{ServiceGone, PbrError, SystemError, Base.IOError, ArgumentError} || rethrow()
+        return nothing  # no service behind it: alone
+    end
+    for (folder, root) in roots
+        startswith(at, joinpath(folder, "")) || continue
+        names = splitpath(relpath(at, folder))
+        hidden = any(startswith("."), names[1:end-1]) || startswith(names[end], '.') && !endswith(names[end], ".writing")
+        hidden && !(lowercase(names[1]) in APPS_OWN) && return nothing  # a hidden folder of the person's own is nothing to the service
+        return ServiceFile(socket, root, join(names, '/'), String(path))
+    end
+    nothing
+end
+
+# `path` with its links resolved, as far as it is there
+function resolved_path(path)
+    ispath(path) && return realpath(path)
+    up = dirname(path)
+    up == path ? path : joinpath(resolved_path(up), basename(path))
+end
+
+# ---- reading ----
+
+# A part the service reads when it is asked for, with what it says of its hash
+struct ServicePart
+    file::ServiceFile
+    path::String
+    hash::Symbol
+    source::String
+    was::Any
+end
+
+# Which file is there; a folder's own say nothing of its parts
+file_mark(source) = (s = stat(source); isdir(s) ? nothing : (s.inode, s.size, s.mtime))
+
+function part_bytes(p::ServicePart)
+    data = ask_of(p.file, "GET", "part"; query = ["part" => p.path])
+    file_mark(p.source) == p.was ||  # the service opens the file again for each part
+        throw(PbrError("$(p.source) has changed since it was opened: open it again"))
+    data
+end
+
+# A container's entries through the session's socket, or nothing: the socket doesn't reach it, or the service refuses it,
+# and the library then refuses it itself, with its own reason
+function service_entries(source::String)
+    file = service_file(source; last_link = true)
+    file === nothing && return nothing
+    try
+        was = file_mark(source)
+        entries = Dict{String, Any}(PBR_MANIFEST => ask_of(file, "GET", "manifest"; query = ["as" => "toml"]))
+        for p in JSON3.read(ask_of(file, "GET", "parts")).parts
+            entries[String(p.path)] = ServicePart(file, String(p.path), Symbol(p.hash), source, was)
+        end
+        entries
+    catch e
+        e isa Union{ServiceGone, PbrError, SystemError, Base.IOError} || rethrow()
+        nothing
+    end
+end
+
+# ---- what a writer tells the service ----
+
+"""A value of a manifest that JSON can't carry to the service as it is."""
+struct Unsaid <: Exception end
+
+const SERVICE_TIMES = (("created",), ("results", "run", "started"), ("results", "run", "finished"), ("results", "signal", "start_date"))
+
+"""
+`said(value, path = ())`: a manifest's values as JSON carries them, each double one that reads back to its bits. The service
+makes a time of the keys it knows as one (`SERVICE_TIMES`); a time anywhere else would come out as text there.
+"""
+said(v::AbstractDict, path::Tuple = ()) = OrderedDict{String, Any}(String(k) => said(x, (path..., String(k))) for (k, x) in v)
+said(v::AbstractVector, path::Tuple = ()) = Any[said(x, path) for x in v]
+said(v::Union{PbrTime, DateTime}, path::Tuple = ()) = path in SERVICE_TIMES ? format_time(v) : throw(Unsaid())
+said(v::AbstractString, path::Tuple = ()) = path in SERVICE_TIMES ? throw(Unsaid()) : String(v)
+said(v::Bool, path::Tuple = ()) = v
+said(v::Integer, path::Tuple = ()) = typemin(Int64) <= v <= typemax(Int64) ? Int64(v) : throw(Unsaid())
+said(v::Real, path::Tuple = ()) = isfinite(Float64(v)) ? Float64(v) : throw(Unsaid())
+said(v, path::Tuple = ()) = throw(Unsaid())

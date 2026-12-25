@@ -280,7 +280,7 @@ const NOT_WRITTEN = ("edit-data", "edit-twice", "edit-whole", "subset", "undo", 
                     @test read_part(c, p) == want[p]
                     @test check_part(c, p) == :ok
                 end
-                z = c.zip
+                z = JulixBase.ZipArchives.ZipReader(read(out))
                 first_entry = argmin(i -> z.entries[i].offset, 1:length(z.entries))
                 @test JulixBase.ZipArchives.zip_name(z, first_entry) == "manifest.toml"
                 @test JulixBase.ZipArchives.zip_compression_method(z, first_entry) == 0
@@ -349,8 +349,8 @@ end
         @test isequal(lr.log[10_001], (wall = "2026-12-09T14:42:08.250Z", t = missing, level = "info", source = "log", text = "5 lines left out"))
         @test lr.manifest["created"] == PbrTime("2026-12-09T14:42:09.500Z") && lr.run["started"] == PbrTime("2026-12-09T14:42:07Z")
         # a source with a NUL byte is not plain text: listed, not copied
-        save_results(joinpath(tmp, "nul.pbr"), (t = [0.0],); sources = [(path = "a.txt", text = "a\0b")])
-        @test !haskey(only(load_results(joinpath(tmp, "nul.pbr")).sources), "copied")
+        save_results(joinpath(tmp, "zero.pbr"), (t = [0.0],); sources = [(path = "a.txt", text = "a\0b")])
+        @test !haskey(only(load_results(joinpath(tmp, "zero.pbr")).sources), "copied")
 
         @test_throws PbrError save_results(joinpath(tmp, "no-t.pbr"), (x = [1.0],))
         @test !ispath(joinpath(tmp, ".no-t.pbr.writing"))
