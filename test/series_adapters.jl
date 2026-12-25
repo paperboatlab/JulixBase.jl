@@ -88,6 +88,14 @@ function series_scene_axis(fig)
     only(JSON3.read(JSON3.write(spec)).layout.items).block
 end
 
+@testset "JulixPlot Series legends" begin
+    # a viewer draws only the legends a figure asks for, so `lines(s)` asks where the y axis can't name them
+    legend(s) = [String(e.label) for l in series_scene_axis(JulixPlot.lines(s)).legends for e in l.entries]
+    @test legend(Series([0, 1], [1 2; 3 4]; name = "pos")) == ["pos[1]", "pos[2]"]
+    @test legend(Series([0, 1], [1, 2]; name = "speed", events = [Event(1, "Shift")])) == ["speed", "Shift"]
+    @test isempty(legend(Series([0, 1], [1, 2]; name = "speed")))
+end
+
 @testset "JulixPlot Series scenes" begin
     s = Series([0, 1, 1, 2], [4, 4, 7, 8]; name = "speed", unit = "m/s", interpolation = :hold,
                events = [Event(1, "Shift"), Event(1.5, "Limit")])
