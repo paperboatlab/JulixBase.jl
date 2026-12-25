@@ -43,6 +43,15 @@ function write_json(io::IO, x, indent = 0)
     end
 end
 
+# What a flow says of a station's variable to give it a value: its formula, when it has one, taken away (a bare value
+# would leave both, and the run is refused), as Simplicial's page writes it. `was`: the override there now
+function station_override(was, value)
+    out = was isa AbstractDict ? was : OrderedDict{String, Any}()
+    out["value"] = value
+    out["expr"] = nothing
+    out
+end
+
 """
     set_variable!(psf, name, value; station = false) -> psf
 
@@ -76,12 +85,12 @@ function set_variable!(psf::AbstractString, name::AbstractString, value; station
         var["type"] = get(var, "type", type) == "enum" && type == "text" ? "enum" : type
         var["value"] = v
     elseif ov isa AbstractDict && haskey(ov, name)
-        ov[name] = v
+        ov[name] = station_override(get(ov, name, nothing), v)
     elseif station
         get(file, "paperboat", 0) == 1 || throw(ArgumentError("$psf is format 0: a station's variable is overridden in format 1"))
         overrides isa AbstractDict || (overrides = file["overrides"] = OrderedDict{String, Any}())
         ov isa AbstractDict || (ov = overrides["variables"] = OrderedDict{String, Any}())
-        ov[name] = v
+        ov[name] = station_override(nothing, v)
     else
         push!(vars, OrderedDict{String, Any}("name" => String(name), "type" => type, "value" => v))
     end

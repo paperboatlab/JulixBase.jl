@@ -176,7 +176,11 @@ Tables.columns(r::SystemRun) =
 function run_settings(; duration = nothing, dt = nothing, solver = nothing, rtol = nothing, atol = nothing,
                       max_step = nothing, base = Dict{String, Any}())
     s = Dict{String, Any}(base)
-    duration === nothing || (duration >= 0 || throw(ArgumentError("duration must be ≥ 0")); s["duration"] = Float64(duration))
+    duration === nothing || (s["duration"] = Float64(duration))
+    # the call's, else the flow's: the engine takes 0 as "until cancelled", and nothing here cancels
+    d = get(s, "duration", nothing)
+    d === nothing || (d isa Real && 0 < d < Inf) ||
+        throw(ArgumentError("a run needs an end: give a duration in seconds above 0, as in duration = 10 (it is $d)"))
     dt === nothing || (dt > 0 || throw(ArgumentError("dt must be > 0")); s["dt"] = Float64(dt))
     if solver !== nothing
         name = lowercase(string(solver))
@@ -472,7 +476,10 @@ function flow_parts(st::Station, psf_text::String)
             call(inst, "pb_page_free", page)
             out
         end
-        parts === nothing && throw(StationError("the flow file can't be read: " * something(inside(i -> text(i, i32(i, "pb_error")), st), "")))
+        if parts === nothing
+            why = something(inside(i -> text(i, i32(i, "pb_error")), st), "")
+            throw(StationError("the flow file can't be read: " * (isempty(why) ? "it isn't a flow (a .psf is JSON)" : why)))
+        end
         j = JSON3.read(parts, Dict{String, Any})
         haskey(j, "error") && throw(StationError("the flow file can't be read: $(j["error"])"))
         return j["graph"], j["station"], j["variables"], something(j["run"], Dict{String, Any}())
@@ -523,6 +530,7 @@ function run_flow(st::Station, type::String, props::Dict{String, Any}, psf::Abst
                   data = nothing, duration = nothing, dt = nothing, solver = nothing, rtol = nothing, atol = nothing,
                   max_step = nothing)
     path = is_flow_path(psf)
+    path || occursin('{', psf) || throw(StationError("there is no flow file at $(abspath(psf))"))
     text_ = path ? read(psf, String) : String(psf)
     graph, station, variables, run = flow_parts(st, text_)
     if !isempty(props) && station isa AbstractDict && haskey(station, "objects")
