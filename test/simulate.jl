@@ -116,6 +116,12 @@ end
     @test_throws ErrorException simulate(tank; u = t -> error("no"), duration = 1, dt = 0.01)
     @test_throws DimensionMismatch simulate(tank; u = [1.0, 2.0])
     @test_throws ArgumentError simulate(tank; u = "a")
+    # a run needs an end, asked for in the call or by the flow's own run settings
+    for d in (0, -1, Inf, NaN)
+        @test_throws "a run needs an end" simulate(tank; u = 0.7, duration = d)
+    end
+    endless = """{"paperboat":1,"station":{"name":"tank"},"flow":{"nodes":[],"edges":[]},"run":{"duration":0,"dt":0.01}}"""
+    @test_throws "a run needs an end" simulate(tank, endless)
     # p: props over the system's own
     @test simulate(tank; u = 0.7, p = (x0 = 0.5,), duration = 1, dt = 0.01).y[1, 1] == 0.5
 end

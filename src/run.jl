@@ -176,7 +176,11 @@ Tables.columns(r::SystemRun) =
 function run_settings(; duration = nothing, dt = nothing, solver = nothing, rtol = nothing, atol = nothing,
                       max_step = nothing, base = Dict{String, Any}())
     s = Dict{String, Any}(base)
-    duration === nothing || (duration >= 0 || throw(ArgumentError("duration must be ≥ 0")); s["duration"] = Float64(duration))
+    duration === nothing || (s["duration"] = Float64(duration))
+    # the call's, else the flow's: the engine takes 0 as "until cancelled", and nothing here cancels
+    d = get(s, "duration", nothing)
+    d === nothing || (d isa Real && 0 < d < Inf) ||
+        throw(ArgumentError("a run needs an end: give a duration in seconds above 0, as in duration = 10 (it is $d)"))
     dt === nothing || (dt > 0 || throw(ArgumentError("dt must be > 0")); s["dt"] = Float64(dt))
     if solver !== nothing
         name = lowercase(string(solver))
