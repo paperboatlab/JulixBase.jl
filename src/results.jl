@@ -671,6 +671,8 @@ _event_field(row, h::AbstractString) = row_get(row, h)
 
 # Each parameter with its type and its value spelt as that type: a number given as its text too
 function _normalize_parameters(rows)
+    rows isa Union{AbstractDict, NamedTuple} && throw(ArgumentError(
+        "parameters are rows, one per parameter, as in [(name = \"m\", value = 1.5)]; from a Dict d: [(name = k, value = v) for (k, v) in d]"))
     map(collect(rows)) do row
         d = OrderedDict{String, Any}(string(k) => v for (k, v) in pairs(row))
         v = get(d, "value", nothing)
@@ -762,7 +764,12 @@ function table_columns(table)
         OrderedDict{String, Any}(string(k) => v for (k, v) in pairs(table))
     end
     haskey(cols, "t") || throw(PbrError("a results table has a time column, t"))
-    out = OrderedDict{String, Any}("t" => cols["t"])
+    t = cols["t"]
+    for i in firstindex(t):lastindex(t) - 1  # equal times are an event's two sides
+        coalesce(t[i + 1] < t[i], false) &&
+            throw(PbrError("the times of a results table don't go backwards: t[$i] = $(t[i]), t[$(i + 1)] = $(t[i + 1])"))
+    end
+    out = OrderedDict{String, Any}("t" => t)
     for (k, v) in cols
         k == "t" || (out[k] = v)
     end
@@ -1172,7 +1179,9 @@ end
 
 Write a results file from a [`Series`](@ref), a collection of `Series` (vector, NamedTuple, Dict, or pairs), or any
 Tables.jl table with a time column `t` (a NamedTuple of vectors, a DataFrame, a `SystemRun`), or several tables:
-`Dict("main" => table, "ctrl" => table2)`.
+`Dict("main" => table, "ctrl" => table2)`. A table's times don't go backwards.
+
+`parameters` are rows, one per parameter: `[(name = "m", value = 1.5, unit = "kg")]`.
 
 For `Series` collections:
 - Series with identical time vectors share a table (`fixed` with `dt` when uniform with `dt`, `changes` for `:hold`
@@ -1350,6 +1359,21 @@ end
 parameter_value(v::Union{Real, AbstractString}) = v
 parameter_value(v) = JSON3.write(v)
 
+# A run's settings with the solver that ran: their own, else the station's (its module says it, from ABI 2)
+function ran_with(st::Station, settings::AbstractDict)
+    (haskey(settings, "solver") || st.abi < 2) && return settings
+    info = inside(st) do inst
+        page = i32(inst, "pb_page_new", Int32(0), Int32(0), Int32(0), Int32(0))
+        station_status(st, page, "pb_page_new")
+        out = text(inst, i32(inst, "pb_page_info", page))
+        call(inst, "pb_page_free", page)
+        out
+    end
+    info === nothing && return settings
+    solver = get(get(JSON3.read(info, Dict{String, Any}), "run", Dict{String, Any}()), "solver", nothing)
+    solver === nothing ? settings : merge(Dict{String, Any}(settings), Dict("solver" => solver))
+end
+
 function solver_section(settings::AbstractDict)
     s = TomlTable()
     haskey(settings, "solver") && (s["name"] = string(settings["solver"]))
@@ -1426,7 +1450,7 @@ function save_results(path::AbstractString, r::StationResult; title = nothing, d
     section["guaranteed"] = r.guaranteed
     section["run"] = TomlTable("status" => "finished", "started" => time_text(r.started), "finished" => time_text(r.finished),
                                "start" => 0.0, "stop" => stop)
-    solver = solver_section(r.settings)
+    solver = solver_section(ran_with(st, r.settings))
     isempty(solver) || (section["solver"] = solver)
     section["table"] = Any[TomlTable("id" => t.id, "kind" => "variable") for t in tables]
     section["signal"] = signals

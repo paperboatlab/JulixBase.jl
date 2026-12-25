@@ -1,12 +1,9 @@
 """
     JulixBase
 
-The session layer of Julix: `clear`/`clc` session events, the bridge that hands work to Paperboat
-(`simulate` builds a run request for a station), and stations in Julia: `Station("x.pst")` runs a
-station package's own module (station.wasm) in Wasmtime, the same bits as Simplicial. It does not
-plot; plotting is JulixPlot's. Optimization: CasADiNative.jl.
-
-The kernel collects what a statement recorded with `take_events` and `take_runs`.
+Julix's Julia package: stations in Julia (`Station("x.pst")` runs a station package's own module,
+station.wasm, in Wasmtime, the same bits as Simplicial), time series, results files, and `clear`/`clc`.
+It does not plot; plotting is JulixPlot's. Optimization: CasADiNative.jl.
 """
 module JulixBase
 
@@ -24,9 +21,8 @@ using Tables: Tables
 using OrderedCollections: OrderedDict
 using Dates: Dates, Date, DateTime, Minute, @dateformat_str
 
-export clear, clc, open_example
-export simulate, SimulationRequest, run_json
-export take_events, take_runs, reset_queues!
+export clear, clc
+export simulate
 export Station, StationSystem, StationError, WasmtimeError, rhs, output, matrices
 export StationResult, SystemRun, FlowRun, recorded, linearize, set_variable!
 export Series, Event, ResultSeries, eachsample, timeinfo, isuniform
@@ -35,7 +31,6 @@ export Results, load_results, save_results, PbrError, PbrRefused
 export mass_properties, reframe
 
 include("session.jl")
-include("simulate.jl")
 include("wasmtime.jl")
 include("cache.jl")
 include("station.jl")
@@ -49,12 +44,5 @@ include("psf.jl")
 include("pbr_service.jl")
 include("results.jl")
 include("mesh.jl")
-
-"""`reset_queues!()`: drop every recorded event and run (a kernel `reset`)."""
-function reset_queues!()
-    empty!(EVENTS)
-    empty!(RUNS)
-    return nothing
-end
 
 end

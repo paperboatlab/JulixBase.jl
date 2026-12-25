@@ -64,6 +64,33 @@ end
     heavy = simulate(st, text; solver = :rk4, duration = 2, p = (m = 2 * st.p[findfirst(==("m"), st.parameters)],))
     @test heavy["graph-x"].value[end] != light["graph-x"].value[end]
     @test_throws ArgumentError simulate(st, text; solver = :magic)
+    @test_throws "there is no flow file at" simulate(st, "missing.psf")
+end
+
+@testset "set_variable! on a station's formula variable" begin
+    # the Tank with two variables, ki = 3 and kp = 2ki, as a station may hold them
+    pst = JulixBase.read_pst(station_path("Tank"))
+    Z = JulixBase.ZipArchives
+    zip = Z.ZipReader(pst.bytes)
+    descriptor = pst.descriptor * "\n[[variables]]\nname = \"ki\"\nvalue = 3\n\n[[variables]]\nname = \"kp\"\nexpr = \"2*ki\"\n"
+    meta = copy(pst.meta)
+    listed = only(f for f in meta[:files] if f[:path] == "descriptor.toml")
+    listed[:sha256] = bytes2hex(JulixBase.SHA.sha256(descriptor))
+    haskey(listed, :size) && (listed[:size] = sizeof(descriptor))
+    dir = mktempdir()
+    path = joinpath(dir, "formula.pst")
+    Z.ZipWriter(path) do w
+        for name in Z.zip_names(zip)
+            data = name == "PACKAGE.json" ? Vector{UInt8}(codeunits(JSON3.write(meta))) :
+                   name == "descriptor.toml" ? Vector{UInt8}(codeunits(descriptor)) : Z.zip_readentry(zip, name)
+            Z.zip_writefile(w, name, data)
+        end
+    end
+    flow = joinpath(dir, "f.psf")
+    write(flow, """{"paperboat":1,"station":{"name":"tank"},"flow":{"nodes":[],"edges":[]},"run":{"duration":0.05,"dt":0.01}}""")
+    set_variable!(flow, "kp", 5; station = true)
+    run = simulate(Station(path), flow)
+    @test only(v for v in run.variables if v["name"] == "kp")["value"] == 5
 end
 
 @testset "a system run" begin
@@ -90,6 +117,15 @@ end
     @test_throws ErrorException simulate(tank; u = t -> error("no"), duration = 1, dt = 0.01)
     @test_throws DimensionMismatch simulate(tank; u = [1.0, 2.0])
     @test_throws ArgumentError simulate(tank; u = "a")
+    # a run needs an end, asked for in the call or by the flow's own run settings
+    for d in (0, -1, Inf, NaN)
+        @test_throws "a run needs an end" simulate(tank; u = 0.7, duration = d)
+    end
+    endless = """{"paperboat":1,"station":{"name":"tank"},"flow":{"nodes":[],"edges":[]},"run":{"duration":0,"dt":0.01}}"""
+    @test_throws "a run needs an end" simulate(tank, endless)
+    # a name in p that the station's type doesn't have is named, with the nearest one it has
+    @test_throws "has no prop \"taau\" (did you mean tau?)" Station(station_path("Tank"); p = (taau = 2,))
+    @test_throws "has no prop \"nope\"; it has" simulate(tank; p = (nope = 1,), duration = 0.1)
     # p: props over the system's own
     @test simulate(tank; u = 0.7, p = (x0 = 0.5,), duration = 1, dt = 0.01).y[1, 1] == 0.5
 end

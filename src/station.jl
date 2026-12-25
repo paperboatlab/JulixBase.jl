@@ -87,7 +87,12 @@ end
 # Reads a .pst: its PACKAGE.json, every file checked against its sha256, and the module's entry
 function read_pst(path::AbstractString)
     bytes = read(path)
-    zip = ZipArchives.ZipReader(bytes)
+    zip = try
+        ZipArchives.ZipReader(bytes)
+    catch e
+        e isa ArgumentError || rethrow()
+        throw(StationError("$path is not a station package (a .pst is a zip file, and this isn't one)"))
+    end
     names = ZipArchives.zip_names(zip)
     "PACKAGE.json" in names || throw(StationError("$path is not a station package: PACKAGE.json missing"))
     meta = JSON3.read(ZipArchives.zip_readentry(zip, "PACKAGE.json", String))
@@ -108,7 +113,7 @@ function read_pst(path::AbstractString)
     abi = Int(m[:abi])
     abi in ABIS || throw(StationError("$path: its module is for station ABI $abi; this JulixBase runs ABI $(join(ABIS, ", ", " and "))"))
     haskey(files, "descriptor.toml") || throw(StationError("$path has no descriptor.toml"))
-    (; bytes, meta, files, wasm, abi, descriptor = String(files["descriptor.toml"]))
+    (; bytes, meta, files, wasm, abi, descriptor = String(copy(files["descriptor.toml"])))
 end
 
 """
@@ -222,9 +227,62 @@ function Station(path::AbstractString; p = nothing, type = nothing)
             inside(inst -> call(inst, "pb_system_free", h), st)
             throw(StationError("$(st.path) has several object types ($(join(candidates, ", "))): give type = …"))
         end
+        if p !== nothing
+            try
+                check_props(st, t, p)
+            catch
+                inside(inst -> call(inst, "pb_system_free", h), st)
+                rethrow()
+            end
+        end
         return make_system(st, h, t, p)
     end
     throw(StationError("$(st.path): no system: " * join(errors, "; ")))
+end
+
+# The names of an object type's props, as the module's catalog lists them (from ABI 2); nothing when it can't say
+function prop_names(st::Station, type::String)
+    st.abi < 2 && return nothing
+    hello = inside(st) do inst
+        page = i32(inst, "pb_page_new", Int32(0), Int32(0), Int32(0), Int32(0))
+        station_status(st, page, "pb_page_new")
+        out = text(inst, i32(inst, "pb_page_hello", page))
+        call(inst, "pb_page_free", page)
+        out
+    end
+    hello === nothing && return nothing
+    catalog = get(JSON3.read(hello, Dict{String, Any}), "catalog", Dict{String, Any}())
+    for o in get(catalog, "objects", [])
+        get(o, "type", "") == type && return String[x["id"] for x in get(o, "props", [])]
+    end
+    nothing
+end
+
+# The module passes over a prop it doesn't know without a word: a name in `p` the type doesn't have is an error
+function check_props(st::Station, type::String, p)
+    have = prop_names(st, type)
+    have === nothing && return
+    for key in keys(p)
+        name = string(key)
+        name in have && continue
+        near = isempty(have) ? "" : argmin(n -> edit_distance(name, n), have)
+        d = isempty(near) ? typemax(Int) : edit_distance(name, near)
+        hint = d <= max(1, length(name) ÷ 3) && d < length(name) ? " (did you mean $near?)" : ""
+        throw(ArgumentError("$type has no prop \"$name\"$hint; it has " * (isempty(have) ? "none" : join(have, ", "))))
+    end
+end
+
+# How many letters apart two names are (Levenshtein), case aside
+function edit_distance(a::AbstractString, b::AbstractString)
+    x, y = collect(lowercase(a)), collect(lowercase(b))
+    row = collect(0:length(y))
+    for i in eachindex(x)
+        diagonal, row[1] = row[1], i
+        for j in eachindex(y)
+            diagonal, row[j + 1] = row[j + 1], min(row[j + 1] + 1, row[j] + 1, diagonal + (x[i] != y[j]))
+        end
+    end
+    row[end]
 end
 
 function make_system(st::Station, h::Int32, type::String, p)

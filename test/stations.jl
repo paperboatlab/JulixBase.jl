@@ -25,6 +25,8 @@ same_bits(a::Float64, b::Float64) = reinterpret(UInt64, a) == reinterpret(UInt64
     dir = mktempdir()
     viz = pack(joinpath(dir, "MotorMSDViz.pst"), ["main.cpp" => "int main() {}\n", "fmu/MotorMSDViz.fmu" => "PK",
                                                  "descriptor.toml" => "[station]\n"])
+    write(joinpath(dir, "io.txt"), "x = 1\n")
+    @test_throws "is not a station package" JulixBase.read_pst(joinpath(dir, "io.txt"))
     e = try JulixBase.read_pst(viz); nothing catch err; err end
     @test e isa StationError
     @test startswith(e.msg, "It runs an FMU (fmu/MotorMSDViz.fmu), which JulixBase doesn't run: a station runs from its " *
