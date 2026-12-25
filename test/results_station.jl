@@ -31,7 +31,9 @@ same_values(a, b) = length(a) == length(b) && all(same_bits(Float64(x), Float64(
         @test station["sha256"] == "sha256:" * tank.station.module_sha256 && !haskey(station, "copied")
         copies = [s for s in r.sources if get(s, "role", "") == "station" && haskey(s, "copied")]
         @test !isempty(copies) && all(s -> startswith(s["copied"], "sources/") && !occursin("..", s["copied"]), copies)
-        @test any(s -> endswith(s["path"], "/descriptor.toml"), copies)
+        # the station's text files are saved whole
+        d = only(s for s in copies if endswith(s["path"], "/descriptor.toml"))
+        @test d["bytes"] == sizeof(tank.station.descriptor) > 0
         @test [p.kind for p in r.parameters] == [fill("prop", length(tank.parameters)); fill("initial", length(tank.states))]
         @test same_values([parse(Float64, p.value) for p in r.parameters if p.kind == "initial"], tank.x0)
         if Sys.which("unzip") !== nothing

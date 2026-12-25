@@ -108,7 +108,7 @@ function read_pst(path::AbstractString)
     abi = Int(m[:abi])
     abi in ABIS || throw(StationError("$path: its module is for station ABI $abi; this JulixBase runs ABI $(join(ABIS, ", ", " and "))"))
     haskey(files, "descriptor.toml") || throw(StationError("$path has no descriptor.toml"))
-    (; bytes, meta, files, wasm, abi, descriptor = String(files["descriptor.toml"]))
+    (; bytes, meta, files, wasm, abi, descriptor = String(copy(files["descriptor.toml"])))
 end
 
 """
