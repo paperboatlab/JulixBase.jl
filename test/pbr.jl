@@ -391,6 +391,17 @@ end
         @test readdir(out) == ["manifest.toml", "note.txt"]
         abort!(PbrWriter(joinpath(tmp, "gone.pbr"), manifest))
         @test !ispath(joinpath(tmp, ".gone.pbr.writing"))
+        if !Sys.iswindows()
+            # thrown away without close, in a session that goes on: once it is collected, nobody holds its mark
+            made(out) = Ref{Any}(PbrWriter(out, manifest))  # held by the Ref alone
+            free(mark) = open(f -> ccall(:flock, Cint, (Cint, Cint), fd(f), 5), mark) == 0
+            mark = joinpath(tmp, ".thrown.pbr.writing", ".writer")
+            held = made(joinpath(tmp, "thrown.pbr"))
+            @test !free(mark)
+            held[] = nothing
+            GC.gc()
+            @test free(mark)
+        end
     end
 end
 

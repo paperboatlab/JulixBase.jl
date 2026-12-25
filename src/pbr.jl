@@ -1239,6 +1239,7 @@ function PbrWriter(target::AbstractString, manifest; kind::Union{Nothing, PbrKin
     w = PbrWriter(target, folder, m, kind === nothing ? get(PBR_KINDS, m["kind"], nothing) : kind,
                   OrderedDict{String, TomlTable}(), OrderedDict{String, TomlTable}(), OrderedDict{String, IO}(),
                   hold_mark(folder))
+    finalizer(release_mark!, w)  # thrown away without close or abort!: nobody writes the run any more
     write_manifest(w)
     w
 end
