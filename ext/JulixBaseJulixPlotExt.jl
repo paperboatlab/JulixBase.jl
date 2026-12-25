@@ -70,6 +70,8 @@ function JulixPlot.lines(s::Series; figure = (;), axis = (;), kwargs...)
     fig = Figure(; figure...)
     ax = Axis(fig[1, 1]; axis...)
     JulixPlot.lines!(ax, s; kwargs...)
+    # the y axis names one plain series; several channels and the events are named in the legend alone
+    (ndims(s.value) == 1 && s.labels === nothing && isempty(s.events)) || JulixPlot.axislegend(ax)
     fig
 end
 

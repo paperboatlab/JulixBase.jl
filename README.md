@@ -3,9 +3,9 @@
 
 # JulixBase.jl
 
-The Julia session layer of Julix for [Paperboat](https://github.com/paperboatlab/paperboat). It records
-session events (`clear`, `clc`) and simulation run requests (`simulate`); it does not plot, solve or
-integrate. For optimization use [CasADiNative.jl](https://github.com/casadi/CasADiNative.jl).
+Julix's Julia package, for [Paperboat](https://github.com/paperboatlab/paperboat): stations run in Julia, time
+series and results files. It does not plot, solve or integrate. For optimization use
+[CasADiNative.jl](https://github.com/casadi/CasADiNative.jl).
 
 **Docs:** <https://paperboatlab.org/apps/julix/>
 
@@ -17,8 +17,7 @@ is nothing to add.
 ```julia
 using JulixBase
 
-clear()
-simulate(graph; duration=5) # graph.run request for a Paperboat station
+clear()     # on a line of its own: Julix starts the session afresh
 ```
 
 Only for Julia without Julix, add it from this repository:
