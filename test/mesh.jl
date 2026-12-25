@@ -1,5 +1,5 @@
 # mass_properties and reframe, against bodies whose answers are known.
-using FileIO
+using FileIO: FileIO, load
 using LinearAlgebra
 
 # a box from (0, 0, 0) to (a, b, c), its triangles counterclockwise from outside
@@ -25,7 +25,7 @@ write_stl(path, corners, faces) = write(path, "solid part\n" * join("facet norma
     @test p.center ≈ [0.02, 0.015, 0.01] rtol = 1e-6
     @test p.inertia ≈ box_inertia(p.mass, 0.04, 0.03, 0.02) rtol = 1e-6
     @test p.axes == I
-    save(joinpath(dir, "block_com.stl"), reframe(block; origin = p.center))
+    FileIO.save(joinpath(dir, "block_com.stl"), reframe(block; origin = p.center))
     q = mass_properties(load(joinpath(dir, "block_com.stl")); density = 2700)
     @test norm(q.center) < 1e-8
     @test q.mass ≈ p.mass rtol = 1e-6
