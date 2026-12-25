@@ -123,6 +123,8 @@ end
     end
     endless = """{"paperboat":1,"station":{"name":"tank"},"flow":{"nodes":[],"edges":[]},"run":{"duration":0,"dt":0.01}}"""
     @test_throws "a run needs an end" simulate(tank, endless)
+    # a run the module refuses says why, the system's own as a flow's
+    @test_throws "clock steps" simulate(tank; u = 0.7, duration = 300000, dt = 0.01)
     # a name in p that the station's type doesn't have is named, with the nearest one it has
     @test_throws "has no prop \"taau\" (did you mean tau?)" Station(station_path("Tank"); p = (taau = 2,))
     @test_throws "has no prop \"nope\"; it has" simulate(tank; p = (nope = 1,), duration = 0.1)

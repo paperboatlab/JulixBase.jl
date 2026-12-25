@@ -276,7 +276,7 @@ function simulate(s0::StationSystem; u = nothing, p = nothing, duration = nothin
             end
             while true
                 status = i32(inst, "pb_run_step", run, y, t)
-                status < 0 && (collect_messages!(messages, inst, run); station_status(s.station, status, "pb_run_step"))
+                station_status(s.station, status, "pb_run_step")
                 push!(ts, only(doubles(inst, t, 1)))
                 append!(ys, doubles(inst, y, n_out))
                 i32(inst, "pb_run_records", run)  # a system run has no monitors; its buffer emptied
