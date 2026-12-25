@@ -58,11 +58,12 @@ save_results("runs/step.pbr", (t = t, x = 1 .- exp.(-5t), u = ones(length(t)));
   integer `i64`, `Bool` `bool`, a string `text`; `missing` where a signal has no sample.
 - Several time bases: `save_results(path, Dict("main" => table, "ctrl" => table2))`, a table per rate.
 - `sources = [(path = "scripts/step.jl", text = read("scripts/step.jl", String))]`: copied in (plain text, up to 8 MiB
-  in all; a file with a NUL byte, not UTF-8 or with a key in it is listed by its hash only); `events`, `parameters`,
+  in all; a file with a NUL byte, not UTF-8 or with a secret in it is listed by its hash only); `events`, `parameters`,
   `log`: their rows (the log keeps its first 10 000 lines and its last 1 000, a line between them saying how many were
   left out).
-- What looks like a key, a token or a password in the log, the parameters or the solver's settings is written as
-  `[removed]`, and the log's last lines say how many there were and which sources weren't copied.
+- What looks like a key, a token or a password is written as `[removed]`, in every text the file is given: the log, the
+  parameters, the events, a text column's cells and the manifest. The log's last lines say how many there were and which
+  sources weren't copied. In a script only a value that is written out counts: `password = readline()` is none.
 - `manifest`: anything else the manifest carries (results.md), as a NamedTuple or Dict; by default the file says it
   was written by a script in this Julia (`[origin]`, `app = "script"`, `engine_version = "julia 1.11.7"`) on this
   machine (`[environment]`).

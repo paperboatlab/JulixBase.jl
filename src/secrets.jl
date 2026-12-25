@@ -1,6 +1,6 @@
 # What a writer leaves out of a container (paperboat's docs/pbr/container.md 5.6): what looks like a key, a token or a
 # password. The rules of paperboat's C++ library (src/pbr/secrets.cpp), step for step, over bytes, so every library
-# leaves the same ones.
+# leaves the same ones. Each rule goes over a text once, however much of it there is to take out.
 
 const REMOVED = "[removed]"
 const Bytes = Vector{UInt8}
@@ -21,14 +21,22 @@ const TOKEN_PREFIXES = [(Bytes(p), least, chars) for (p, least, chars) in [
 # The names whose value is a secret. A password of any length; the others from 8 characters, as "token=3" is a count.
 const SECRET_NAMES = [("password", 1), ("passwd", 1), ("secret", 8), ("token", 8), ("api_key", 8), ("apikey", 8)]
 
+# A JSON text nested deeper is gone through as any other text, and so is one in a string of one in a string … so many times
+const JSON_DEPTH, JSON_IN_JSON = 200, 8
+
+# A program's text, by its path; and how a value begins there that stands for another: "password={pw}", "$PW", "%s"
+const PROGRAMS = (".c", ".cc", ".cpp", ".h", ".hpp", ".jl", ".js", ".lua", ".m", ".mjs", ".mo", ".py", ".r", ".rs", ".ts")
+const STANDS_FOR_ANOTHER = UInt8.(('{', '$', '%'))
+
 is_digit(b::UInt8) = UInt8('0') <= b <= UInt8('9')
 is_capital(b::UInt8) = UInt8('A') <= b <= UInt8('Z')
 is_alnum(b::UInt8) = is_digit(b) || is_capital(b) || UInt8('a') <= b <= UInt8('z')
 one_of(chars) = in(Set(Bytes(chars)))
-const TOKEN_CHARS = (plain = is_alnum, token = b -> is_alnum(b) || b in Bytes("_-"), jwt = b -> is_alnum(b) || b in Bytes("_.-"))
-const BEARER_CHARS = b -> is_alnum(b) || b in Bytes("_.=+/~-")
+const TOKEN_CHARS = (plain = is_alnum, token = b -> is_alnum(b) || b in (0x5f, 0x2d), jwt = b -> is_alnum(b) || b in (0x5f, 0x2d, 0x2e))  # _ - .
+const BEARER_CHARS = in(Set(Bytes("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.=+/~-")))
 const KEY_CHARS = b -> is_alnum(b) || b in Bytes("+/=")
 const VALUE_END, HOST_END = one_of(" \t\r\n&;,)]}<>\"'"), one_of("/ \t\r\n\"'")
+const BLANKS, QUOTES = UInt8.((' ', '\t', '\r', '\n')), UInt8.(('"', '\'', '`'))
 
 # Where `what` begins in `text` from `at` on, or nothing
 find(what::Bytes, text::Bytes, at) = at > length(text) ? nothing : (r = findnext(what, text, at); r === nothing ? nothing : first(r))
@@ -37,7 +45,21 @@ lower(b::UInt8) = is_capital(b) ? b + 0x20 : b
 is_at(what::Bytes, text::Bytes, at) = at + length(what) - 1 <= length(text) && all(i -> text[at + i - 1] == what[i], eachindex(what))
 # The first byte from `at` on that isn't one of `chars`, the end when all are
 past(chars, text::Bytes, at) = something(findnext(!chars, text, at), length(text) + 1)
-from(text::Bytes, at) = text[at:end]
+
+# A text with some of it replaced, the pieces given in their order
+mutable struct Cuts
+    text::Bytes
+    out::Bytes
+    done::Int
+    n::Int
+end
+Cuts(text::Bytes) = Cuts(text, UInt8[], 1, 0)
+function cut!(c::Cuts, from, to, with = REMOVED_BYTES)
+    append!(append!(c.out, view(c.text, c.done:from-1)), with)
+    c.done = to
+    c.n += 1
+end
+text_of(c::Cuts) = c.n == 0 ? c.text : append!(c.out, view(c.text, c.done:length(c.text)))
 
 # A line of a private key's body, or of its headers
 function is_key_line(line::Bytes)
@@ -58,104 +80,279 @@ end
 
 # Private key blocks. `open` says one has begun and not ended, over the lines of a log
 function without_keys(text::Bytes, open::Bool)
-    n, at = 0, 1
+    cuts, n, at = Cuts(text), 0, 1
     if open
         past_it = end_of_key(text, 1)
         past_it === nothing && return (is_key_line(text) ? copy(REMOVED_BYTES) : text), 0, true
-        text, at = [REMOVED_BYTES; from(text, past_it)], length(REMOVED_BYTES) + 1
-        open = false
+        cut!(cuts, 1, past_it)  # the end of one that began before: it was counted there
+        open, at = false, past_it
     end
     while (begins = find("-----BEGIN ", text, at)) !== nothing
-        at = begins
-        dashes = find("-----", text, at + 11)
-        if dashes === nothing || find("PRIVATE KEY", text[at:dashes-1], 1) === nothing
-            at += 11
+        dashes = find("-----", text, begins + 11)
+        if dashes === nothing || find("PRIVATE KEY", text[begins:dashes-1], 1) === nothing
+            at = begins + 11
             continue
         end
         past_it = end_of_key(text, dashes + 5)
         open = past_it === nothing
-        text = [text[1:at-1]; REMOVED_BYTES; open ? UInt8[] : from(text, past_it)]
-        at += length(REMOVED_BYTES)
+        at = something(past_it, length(text) + 1)
+        cut!(cuts, begins, at)
         n += 1
     end
-    text, n, open
+    text_of(cuts), n, open
 end
 
 # The password of a URL (scheme://user:password@host)
-function without_url_passwords(text::Bytes)
-    n, at = 0, find("://", text, 1)
+function without_url_passwords(text::Bytes; program::Bool = false)
+    cuts, at = Cuts(text), find("://", text, 1)
     while at !== nothing
         stop = something(findnext(HOST_END, text, at + 3), length(text) + 1)
-        host = findprev(==(UInt8('@')), text, stop - 1)
-        colon = findnext(==(UInt8(':')), text, at + 3)
-        if host !== nothing && host >= at + 3 && colon !== nothing && colon < host && colon + 1 != host &&
-           !is_at(REMOVED_BYTES, text, colon + 1)
-            text = [text[1:colon]; REMOVED_BYTES; from(text, host)]
-            n += 1
+        user = view(text, at+3:stop-1)
+        host, colon = findlast(==(UInt8('@')), user), findfirst(==(UInt8(':')), user)
+        if host !== nothing && colon !== nothing && colon + 1 < host && !is_at(REMOVED_BYTES, text, at + 3 + colon) &&
+           !(program && user[colon+1] in STANDS_FOR_ANOTHER)
+            cut!(cuts, at + 3 + colon, at + 2 + host)
         end
         at = find("://", text, at + 3)
     end
-    text, n
+    text_of(cuts), cuts.n
 end
 
 function without_bearers(text::Bytes)
-    n, at, word = 0, 1, Bytes("bearer ")
-    while (begins = find(word, lower.(text), at)) !== nothing
-        value = begins + length(word)
+    cuts, low, word = Cuts(text), lower.(text), Bytes("bearer ")
+    at = find(word, low, 1)
+    while at !== nothing
+        value = at + length(word)
         stop = past(BEARER_CHARS, text, value)
-        if stop - value >= 16
-            text = [text[1:value-1]; REMOVED_BYTES; from(text, stop)]
-            at = value + length(REMOVED_BYTES)
-            n += 1
-        else
-            at = begins + 1
-        end
+        stop - value >= 16 && cut!(cuts, value, stop)
+        at = find(word, low, stop - value >= 16 ? stop : value)
     end
-    text, n
+    text_of(cuts), cuts.n
 end
 
 function without_tokens(text::Bytes)
     n = 0
     for (prefix, least, chars) in TOKEN_PREFIXES
-        name, at = String(copy(prefix)), find(prefix, text, 1)
+        cuts, name, at = Cuts(text), String(copy(prefix)), find(prefix, text, 1)
         while at !== nothing
-            stop = past(TOKEN_CHARS[chars], text, at + length(prefix))
-            rest = text[at+length(prefix):stop-1]
-            # AWS's ids are capitals and digits; "sk-" also begins words and CSS classes: a key has both of these
-            if length(rest) >= least && !(at > 1 && is_alnum(text[at-1])) && (name != "eyJ" || count(==(UInt8('.')), rest) == 2) &&
-               (!(name in ("AKIA", "ASIA")) || all(b -> is_digit(b) || is_capital(b), rest)) &&
-               (name != "sk-" || any(is_digit, rest) && any(is_capital, rest))
-                text = [text[1:at-1]; REMOVED_BYTES; from(text, stop)]
-                n += 1
+            next = at + 1
+            if !(at > 1 && is_alnum(text[at-1]))
+                stop = past(TOKEN_CHARS[chars], text, at + length(prefix))
+                rest = view(text, at+length(prefix):stop-1)
+                # AWS's ids are capitals and digits; "sk-" also begins words and CSS classes: a key has both of these
+                if length(rest) >= least && (name != "eyJ" || count(==(UInt8('.')), rest) == 2) &&
+                   (!(name in ("AKIA", "ASIA")) || all(b -> is_digit(b) || is_capital(b), rest)) &&
+                   (name != "sk-" || any(is_digit, rest) && any(is_capital, rest))
+                    cut!(cuts, at, stop)
+                    next = stop
+                end
             end
-            at = find(prefix, text, at + 1)
+            at = find(prefix, text, next)
         end
+        text = text_of(cuts)
+        n += cuts.n
     end
     text, n
 end
 
-# name=value, quoted or not (PGPASSWORD=…, client_secret="…")
+# name=value, quoted or not (PGPASSWORD=…, client_secret="…"): the value of the name that ends before `at`, as where it
+# is and the quote before it (0 for none), or nothing
+function value_after(text::Bytes, at, least)
+    spaces = ==(UInt8(' '))
+    sign = past(spaces, text, at)
+    sign <= length(text) && text[sign] == UInt8('=') && !(sign < length(text) && text[sign+1] == UInt8('=')) || return nothing
+    value = past(spaces, text, sign + 1)
+    quoted = value <= length(text) && text[value] in QUOTES[1:2] ? text[value] : 0x00
+    quoted == 0x00 || (value += 1)
+    stop = something(findnext(quoted == 0x00 ? VALUE_END : ==(quoted), text, value), length(text) + 1)
+    stop - value >= least && !is_at(REMOVED_BYTES, text, value) ? (value, stop, quoted) : nothing
+end
+
 function without_assigned(text::Bytes)
-    n, spaces = 0, ==(UInt8(' '))
+    n = 0
     for (name, least) in SECRET_NAMES
-        at = find(name, lower.(text), 1)
+        cuts, low = Cuts(text), lower.(text)
+        at = find(name, low, 1)
         while at !== nothing
-            sign = past(spaces, text, at + ncodeunits(name))
-            if sign <= length(text) && text[sign] == UInt8('=') && !(sign < length(text) && text[sign+1] == UInt8('='))
-                value = past(spaces, text, sign + 1)
-                quoted = value <= length(text) && text[value] in Bytes("\"'")
-                ends = quoted ? ==(text[value]) : VALUE_END
-                quoted && (value += 1)
-                stop = something(findnext(ends, text, value), length(text) + 1)
-                if stop - value >= least && !is_at(REMOVED_BYTES, text, value)
-                    text = [text[1:value-1]; REMOVED_BYTES; from(text, stop)]
-                    n += 1
-                end
-            end
-            at = find(name, lower.(text), at + 1)
+            at += ncodeunits(name)
+            value = value_after(text, at, least)
+            value === nothing || (cut!(cuts, value[1], value[2]); at = value[2])
+            at = find(name, low, at)
         end
+        text = text_of(cuts)
+        n += cuts.n
     end
     text, n
+end
+
+# ---- a JSON text ----
+
+struct NotJson <: Exception end
+struct JsonText  # a string of it, and where it stands
+    at::UnitRange{Int}
+    text::String
+end
+struct JsonTable
+    keys::Vector{JsonText}
+    values::Vector{Any}
+end
+# A JSON text's tables and lists with its strings, `nothing` for any other value; NotJson for another text
+mutable struct JsonReader
+    text::Bytes
+    at::Int
+end
+byte(r::JsonReader) = r.at <= length(r.text) ? r.text[r.at] : throw(NotJson())
+blanks!(r::JsonReader) = (r.at = past(in(BLANKS), r.text, r.at); r)
+takes!(r::JsonReader, c::Char) = r.at <= length(r.text) && r.text[r.at] == UInt8(c) && (r.at += 1; blanks!(r); true)
+expect!(r::JsonReader, c::Char) = takes!(r, c) || throw(NotJson())
+
+function read_value!(r::JsonReader, deep::Int = 0)
+    c = byte(r)
+    if c == UInt8('{')
+        deep == JSON_DEPTH && throw(NotJson())
+        table = JsonTable(JsonText[], Any[])
+        expect!(r, '{')
+        takes!(r, '}') && return table
+        while true
+            push!(table.keys, read_string!(r))
+            expect!(r, ':')
+            push!(table.values, read_value!(r, deep + 1))
+            takes!(r, ',') || break
+        end
+        expect!(r, '}')
+        return table
+    elseif c == UInt8('[')
+        deep == JSON_DEPTH && throw(NotJson())
+        list = Any[]
+        expect!(r, '[')
+        takes!(r, ']') && return list
+        while true
+            value = read_value!(r, deep + 1)
+            value === nothing || push!(list, value)
+            takes!(r, ',') || break
+        end
+        expect!(r, ']')
+        return list
+    end
+    c == UInt8('"') && return read_string!(r)
+    stop = past(b -> is_alnum(b) || b in (0x2b, 0x2d, 0x2e), r.text, r.at)
+    word = String(r.text[r.at:stop-1])
+    word in ("true", "false", "null") || occursin(r"^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$", word) &&
+        isfinite(parse(Float64, word)) || throw(NotJson())
+    r.at = stop
+    blanks!(r)
+    nothing
+end
+
+const JSON_ESCAPES = Dict('"' => '"', '\\' => '\\', '/' => '/', 'b' => '\b', 'f' => '\f', 'n' => '\n', 'r' => '\r', 't' => '\t')
+
+function read_string!(r::JsonReader)
+    byte(r) == UInt8('"') || throw(NotJson())
+    from, out = r.at, IOBuffer()
+    r.at += 1
+    unit() = (r.at + 3 <= length(r.text) && all(is_hex, view(r.text, r.at:r.at+3)) || throw(NotJson());
+              r.at += 4; parse(UInt32, String(r.text[r.at-4:r.at-1]); base = 16))
+    while (c = byte(r)) != UInt8('"')
+        c < 0x20 && throw(NotJson())
+        r.at += 1
+        if c != UInt8('\\')
+            write(out, c)
+            continue
+        end
+        e = Char(byte(r))
+        r.at += 1
+        if e == 'u'
+            u = unit()
+            if 0xd800 <= u < 0xdc00
+                is_at(Bytes("\\u"), r.text, r.at) || throw(NotJson())
+                r.at += 2
+                low = unit()
+                0xdc00 <= low < 0xe000 || throw(NotJson())
+                u = 0x10000 + ((u - 0xd800) << 10) + (low - 0xdc00)
+            elseif 0xdc00 <= u < 0xe000
+                throw(NotJson())
+            end
+            print(out, Char(u))
+        else
+            haskey(JSON_ESCAPES, e) || throw(NotJson())
+            print(out, JSON_ESCAPES[e])
+        end
+    end
+    r.at += 1
+    text = JsonText(from:r.at-1, String(take!(out)))
+    blanks!(r)
+    text
+end
+is_hex(b::UInt8) = is_digit(b) || UInt8('a') <= lower(b) <= UInt8('f')
+
+function json_literal(text::AbstractString)
+    io = IOBuffer()
+    print(io, '"')
+    for c in text
+        escape = findfirst(==(c), JSON_ESCAPES)
+        c == '/' || escape === nothing ? c < ' ' ? print(io, "\\u", string(UInt32(c); base = 16, pad = 4)) : print(io, c) :
+        print(io, '\\', escape)
+    end
+    print(io, '"')
+    take!(io)
+end
+
+# `f(string, name)` of each string in its order. Its name is its key's, or for a `value` what the `name`, `key` or `id`
+# beside it says, else its table's own. A key is a text with no name
+each_string(f, text::JsonText, name) = f(text, name)
+each_string(f, list::Vector, name) = foreach(v -> each_string(f, v, name), list)
+each_string(f, ::Nothing, name) = nothing
+function each_string(f, table::JsonTable, name)
+    own = name
+    for said in ("id", "key", "name")
+        i = findfirst(i -> table.keys[i].text == said && table.values[i] isa JsonText, eachindex(table.keys))
+        i === nothing || (own = table.values[i].text)
+    end
+    for (key, value) in zip(table.keys, table.values)
+        f(key, "")
+        each_string(f, value, key.text == "value" ? own : key.text)
+    end
+end
+
+# A JSON table or list, each string of it as a setting, and how many secrets there were; nothing for any other text. The
+# rest stays as it is spelt
+function without_json(text::Bytes, depth)
+    at = past(in(BLANKS), text, 1)
+    (at > length(text) || !(text[at] in UInt8.(('{', '['))) || depth == JSON_IN_JSON || !isvalid(String, text)) && return nothing
+    r = JsonReader(text, at)
+    value = try
+        read_value!(r)
+    catch e
+        e isa NotJson || rethrow()
+        return nothing
+    end
+    r.at > length(text) || return nothing
+    cuts, n = Cuts(text), 0
+    each_string(value, "") do string, name
+        said, k = without_value(string.text, name, depth + 1)
+        k == 0 || cut!(cuts, first(string.at), last(string.at) + 1, json_literal(said))
+        n += k
+    end
+    text_of(cuts), n
+end
+
+function without_any(text::Bytes, open::Bool, depth)
+    json = open ? nothing : without_json(text, depth)
+    json === nothing || return json..., false
+    text, n, open = without_keys(text, open)
+    for step in (without_url_passwords, without_bearers, without_tokens, without_assigned)
+        text, k = step(text)
+        n += k
+    end
+    text, n, open
+end
+
+function without_value(value::AbstractString, name::AbstractString, depth)
+    if any(((secret, _),) -> endswith(lowercase(name), secret), SECRET_NAMES)
+        return isempty(value) || value == REMOVED ? (String(value), 0) : (REMOVED, 1)
+    end
+    text, n, _ = without_any(Bytes(String(value)), false, depth)
+    String(text), n
 end
 
 """
@@ -163,24 +360,70 @@ end
 whether a private key block goes on in the next line (`open`: one does from the line before).
 """
 function remove_secrets(text::AbstractString, open::Bool = false)
-    bytes, n, open = without_keys(Bytes(String(text)), open)
-    for step in (without_url_passwords, without_bearers, without_tokens, without_assigned)
-        bytes, k = step(bytes)
-        n += k
-    end
+    bytes, n, open = without_any(Bytes(String(text)), open, 0)
     String(bytes), n, open
 end
 
-"""`remove_secret_value(value, name) -> (value, n)`: a setting's value, all of it removed when its name says that it is a secret."""
-function remove_secret_value(value::AbstractString, name::AbstractString)
-    if any(((secret, _),) -> endswith(lowercase(name), secret), SECRET_NAMES)
-        return isempty(value) || value == REMOVED ? (String(value), 0) : (REMOVED, 1)
+"""
+`remove_secret_value(value, name = "") -> (value, n)`: a setting's value, all of it removed when its name says that it is a
+secret; of a manifest's table or list a copy, with every text in it a setting.
+"""
+remove_secret_value(value::AbstractString, name::AbstractString = "") = without_value(value, name, 0)
+remove_secret_value(value, ::AbstractString = "") = (value, 0)
+function remove_secret_value(values::AbstractVector, name::AbstractString = "")
+    n = Ref(0)
+    counted((value, k)) = (n[] += k; value)
+    Any[counted(remove_secret_value(v, name)) for v in values], n[]
+end
+function remove_secret_value(table::AbstractDict, name::AbstractString = "")
+    own, n, out = name, 0, TomlTable()
+    for said in ("id", "key", "name")
+        get(table, said, nothing) isa AbstractString && (own = table[said])
     end
-    remove_secrets(value)[1:2]
+    for (key, value) in table
+        out[key], k = remove_secret_value(value, key == "value" ? own : key)
+        n += k
+    end
+    out, n
 end
 
-"""`holds_key(bytes)`: whether the bytes of a source hold a private key or a token."""
-function holds_key(data)
-    text, n, _ = without_keys(Bytes(data), false)
-    n > 0 || without_tokens(text)[2] > 0
+# ---- a source ----
+
+# A value written out: in quotes, a number, or in a text that is in quotes. password = readline() and password=pw are none
+function assigns_secret(text::Bytes)
+    low = lower.(text)
+    for (name, least) in SECRET_NAMES
+        at, seen, around = find(name, low, 1), 1, 0x00  # around: the quote that is open at `seen` on its line, 0 for none
+        while at !== nothing
+            while seen < at
+                c = text[seen]
+                if c == UInt8('\n')
+                    around = 0x00
+                elseif around != 0x00 && c == UInt8('\\')
+                    seen += 1
+                elseif around != 0x00
+                    c == around && (around = 0x00)
+                elseif c in QUOTES
+                    around = c
+                end
+                seen += 1
+            end
+            at += ncodeunits(name)
+            value = value_after(text, at, least)
+            if value !== nothing && !(text[value[1]] in STANDS_FOR_ANOTHER) && !(around != 0x00 && value[3] == around) &&  # "password=" * pw
+               (value[3] != 0x00 || around != 0x00 || is_digit(text[value[1]]))
+                return true
+            end
+            at = find(name, low, at)
+        end
+    end
+    false
+end
+
+"""`holds_secret(bytes, path)`: whether the bytes of a source hold a secret; in a program, one that is written out."""
+function holds_secret(data, path::AbstractString)
+    text = Bytes(data)
+    any(ending -> endswith(lowercase(path), ending), PROGRAMS) || return without_any(text, false, 0)[2] > 0
+    without_keys(text, false)[2] > 0 || without_url_passwords(text; program = true)[2] > 0 || without_bearers(text)[2] > 0 ||
+        without_tokens(text)[2] > 0 || assigns_secret(text)
 end
