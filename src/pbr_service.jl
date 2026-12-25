@@ -169,6 +169,7 @@ function service_entries(source::String, at::String)
         for p in JSON3.read(ask_of(file, "GET", "parts")).parts
             entries[String(p.path)] = ServicePart(file, String(p.path), Symbol(p.hash), at, was)
         end
+        isdir(at) && delete!(entries, PBR_MARK)  # a paperboatd older than the mark lists it as a part
         entries
     catch e
         e isa Union{ServiceGone, PbrError, SystemError, Base.IOError} || rethrow()
