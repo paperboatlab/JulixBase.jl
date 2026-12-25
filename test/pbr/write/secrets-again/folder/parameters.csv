@@ -1,0 +1,10 @@
+kind,name,value,type,unit,path,description
+variable,api_token,[removed],text,,api_token,
+variable,eos_token,[removed],text,,eos_token,
+variable,greeting,starting <|endoftext|> restarting,text,,greeting,
+parameter,value,[removed],text,,hello.value,
+parameter,value,[removed],text,,mail_password.value,
+parameter,subject,[removed],text,,mail_password.subject,
+parameter,value,hunter2,text,,echo.value,
+prop,label,[removed] arm,text,,pendulum1.label,
+parameter,value,row [removed] of [removed],text,,reader.value,reads [removed]

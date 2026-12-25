@@ -1,0 +1,6 @@
+wall,t,level,source,text
+2026-12-09T14:42:07Z,0,info,pendulum1,starting; GET /[removed]/state
+2026-12-09T14:42:08Z,,info,flow,"eos <|endoftext|>, finished"
+2026-12-09T14:42:09Z,,info,log,flows/named.psf not copied: it holds what looks like a secret
+2026-12-09T14:42:09Z,,info,log,scripts/send.jl not copied: it holds what looks like a secret
+2026-12-09T14:42:07Z,,info,log,24 secrets removed

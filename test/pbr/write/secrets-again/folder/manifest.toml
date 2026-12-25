@@ -1,0 +1,121 @@
+format = "paperboat"
+kind = "results"
+version = "1.0"
+kind_version = "1.0"
+state = "complete"
+created = 2026-12-09T14:42:09Z
+title = "[removed] with [removed], starting"
+description = "eos is <|endoftext|>"
+
+[origin]
+app = "simplicial"
+app_version = "0.15.0"
+engine_version = "0.15.0"
+paperboat_version = "0.17.0"
+
+[[source]]
+path = "flows/named.psf"
+role = "flow"
+sha256 = "sha256:e00d697ffe851290b72edfb5025525b8e88a1f765a4babbc37c8597e226db3c9"
+bytes = 108
+
+[[source]]
+path = "flows/words.psf"
+role = "flow"
+sha256 = "sha256:c92c61fea36875c766cfd5c0f02fe80c21066fde278ee134786eed9bcceedfc7"
+bytes = 99
+copied = "sources/flows/words.psf"
+
+[[source]]
+path = "scripts/send.jl"
+role = "script"
+sha256 = "sha256:39f12a11bf760cc0ef1f108cb6d6842531f33a40586d63a3eb45ae09a503a821"
+bytes = 43
+
+[[source]]
+path = "scripts/words.jl"
+role = "script"
+sha256 = "sha256:94f236c87f09cf365b1ab0303cd7329b83a2f9a61d5b2282250e6f5a71245833"
+bytes = 34
+copied = "sources/scripts/words.jl"
+
+[[part]]
+path = "events.csv"
+type = "text/csv"
+bytes = 176
+sha256 = "ac089f245378443d79f56917d53a3d490200c2e13783a72581ca3c1d96b259d5"
+role = "events"
+
+[[part]]
+path = "log.csv"
+type = "text/csv"
+bytes = 392
+sha256 = "1deaa894d2aac409b0d12681d11c79ad63d715e255ed3536de168f16ef04cb2c"
+role = "log"
+
+[[part]]
+path = "parameters.csv"
+type = "text/csv"
+bytes = 526
+sha256 = "d3c7f1af08ca8632890496ea8c5861ae3034793e04ec6afd72d7bece220119c4"
+role = "parameters"
+
+[[part]]
+path = "sources/flows/words.psf"
+type = "text/plain"
+bytes = 99
+sha256 = "c92c61fea36875c766cfd5c0f02fe80c21066fde278ee134786eed9bcceedfc7"
+role = "source"
+
+[[part]]
+path = "sources/scripts/words.jl"
+type = "text/plain"
+bytes = 34
+sha256 = "94f236c87f09cf365b1ab0303cd7329b83a2f9a61d5b2282250e6f5a71245833"
+role = "source"
+
+[[part]]
+path = "tables/main.csv"
+type = "text/csv"
+bytes = 223
+sha256 = "a5ea15e4b49c323ec0792768fdef57af665062a01958bec4f87a3678e0b9fa16"
+role = "table"
+
+[results.solver]
+name = "rk45"
+
+[[results.table]]
+id = "main"
+part = "tables/main.csv"
+kind = "changes"
+rows = 4
+
+[[results.signal]]
+id = "state"
+table = "main"
+type = "text"
+
+[[results.signal]]
+id = "out"
+table = "main"
+type = "text"
+
+[[results.signal]]
+id = "api_token"
+table = "main"
+type = "text"
+
+[[results.signal]]
+id = "echo"
+table = "main"
+type = "text"
+
+[[results.signal]]
+id = "pendulum1.angle"
+table = "main"
+type = "f64"
+
+[extensions.simplicial]
+block = "pendulum1"
+note = "sent to [removed]"
+param = [{ name = "url", value = "https://example.org/[removed]/x" }]

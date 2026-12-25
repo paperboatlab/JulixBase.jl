@@ -64,6 +64,8 @@ save_results("runs/step.pbr", (t = t, x = 1 .- exp.(-5t), u = ones(length(t)));
 - What looks like a key, a token or a password is written as `[removed]`, in every text the file is given: the log, the
   parameters, the events, a text column's cells and the manifest. The log's last lines say how many there were and which
   sources weren't copied. In a script only a value that is written out counts: `password = readline()` is none.
+- A value removed for its name (a column `api_token`, a parameter `mail_password.value`) is also left out of what is
+  written after it, wherever it stands, when it has 8 characters or more with a letter and a digit.
 - `manifest`: anything else the manifest carries (results.md), as a NamedTuple or Dict; by default the file says it
   was written by a script in this Julia (`[origin]`, `app = "script"`, `engine_version = "julia 1.11.7"`) on this
   machine (`[environment]`).

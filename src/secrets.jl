@@ -21,6 +21,14 @@ const TOKEN_PREFIXES = [(Bytes(p), least, chars) for (p, least, chars) in [
 # The names whose value is a secret. A password of any length; the others from 8 characters, as "token=3" is a count.
 const SECRET_NAMES = [("password", 1), ("passwd", 1), ("secret", 8), ("token", 8), ("api_key", 8), ("apikey", 8)]
 
+# A value removed for its name is followed when it has this many bytes, a letter and a digit among them
+const FOLLOWED = 8
+# The keys of a JSON text whose strings name things, and the keys of a manifest whose strings a followed value is taken
+# out of: the rest of a manifest names things
+const NAMES_THINGS = ("app", "created", "format", "from", "hash", "id", "ids", "kind", "name", "part", "path", "sha256",
+                      "table", "to", "type", "unit", "version", "wall")
+const MANIFEST_TEXTS = ("description", "note", "summary", "title", "value")
+
 # A JSON text nested deeper is gone through as any other text, and so is one in a string of one in a string … so many times
 const JSON_DEPTH, JSON_IN_JSON = 200, 8
 
@@ -60,6 +68,46 @@ function cut!(c::Cuts, from, to, with = REMOVED_BYTES)
     c.n += 1
 end
 text_of(c::Cuts) = c.n == 0 ? c.text : append!(c.out, view(c.text, c.done:length(c.text)))
+
+"""Whether a setting of this name is a secret, all of it."""
+names_secret(name::AbstractString) = any(((secret, _),) -> endswith(lowercase(name), secret), SECRET_NAMES)
+
+# The name a parameter's row goes by: its own, or a part of its path that says it is a secret
+function secret_by(name::AbstractString, path)
+    (path === nothing || names_secret(name)) && return name
+    parts = split(path, '.')
+    i = findfirst(names_secret, parts)
+    i === nothing ? name : parts[i]
+end
+
+# The values a writer removed for their names, which it takes out of what comes after them (container.md 5.6)
+mutable struct Followed
+    by_start::Dict{Bytes, Set{Bytes}}  # by their first bytes
+    count::Int
+end
+Followed() = Followed(Dict{Bytes, Set{Bytes}}(), 0)
+
+function note!(followed::Followed, value::AbstractString)
+    data = Bytes(codeunits(value))
+    length(data) >= FOLLOWED && any(b -> is_capital(b) || UInt8('a') <= b <= UInt8('z'), data) && any(is_digit, data) || return
+    values = get!(Set{Bytes}, followed.by_start, data[1:FOLLOWED])
+    data in values || (push!(values, data); followed.count += 1)
+    nothing
+end
+
+# `text` with [removed] for each followed value, the longest where more than one begins, and how many there were
+function take_followed(followed::Followed, text::Bytes)
+    starts = keys(followed.by_start)
+    length(starts) <= 16 && !any(start -> find(start, text, 1) !== nothing, starts) && return text, 0
+    cuts, at = Cuts(text), 1
+    while at + FOLLOWED - 1 <= length(text)
+        values = get(followed.by_start, view(text, at:at+FOLLOWED-1), nothing)
+        len = values === nothing ? 0 : maximum(v -> is_at(v, text, at) ? length(v) : 0, values)
+        len == 0 || cut!(cuts, at, at + len)
+        at += max(len, 1)
+    end
+    text_of(cuts), cuts.n
+end
 
 # A line of a private key's body, or of its headers
 function is_key_line(line::Bytes)
@@ -297,26 +345,27 @@ function json_literal(text::AbstractString)
     take!(io)
 end
 
-# `f(string, name)` of each string in its order. Its name is its key's, or for a `value` what the `name`, `key` or `id`
-# beside it says, else its table's own. A key is a text with no name
-each_string(f, text::JsonText, name) = f(text, name)
-each_string(f, list::Vector, name) = foreach(v -> each_string(f, v, name), list)
-each_string(f, ::Nothing, name) = nothing
-function each_string(f, table::JsonTable, name)
+# `f(string, name, follow)` of each string in its order. Its name is its key's, or for a `value` what the `name`, `key` or
+# `id` beside it says, else its table's own; a key is a text with no name. `follow`: whether a followed value is taken
+# out of it, which it isn't of a key, nor of what names a thing
+each_string(f, text::JsonText, name, follow) = f(text, name, follow)
+each_string(f, list::Vector, name, follow) = foreach(v -> each_string(f, v, name, follow), list)
+each_string(f, ::Nothing, name, follow) = nothing
+function each_string(f, table::JsonTable, name, follow)
     own = name
     for said in ("id", "key", "name")
         i = findfirst(i -> table.keys[i].text == said && table.values[i] isa JsonText, eachindex(table.keys))
         i === nothing || (own = table.values[i].text)
     end
     for (key, value) in zip(table.keys, table.values)
-        f(key, "")
-        each_string(f, value, key.text == "value" ? own : key.text)
+        f(key, "", false)
+        each_string(f, value, key.text == "value" ? own : key.text, !(key.text in NAMES_THINGS))
     end
 end
 
 # A JSON table or list, each string of it as a setting, and how many secrets there were; nothing for any other text. The
 # rest stays as it is spelt
-function without_json(text::Bytes, depth)
+function without_json(text::Bytes, depth, followed)
     at = past(in(BLANKS), text, 1)
     (at > length(text) || !(text[at] in UInt8.(('{', '['))) || depth == JSON_IN_JSON || !isvalid(String, text)) && return nothing
     r = JsonReader(text, at)
@@ -328,60 +377,68 @@ function without_json(text::Bytes, depth)
     end
     r.at > length(text) || return nothing
     cuts, n = Cuts(text), 0
-    each_string(value, "") do string, name
-        said, k = without_value(string.text, name, depth + 1)
+    each_string(value, "", true) do string, name, follow
+        said, k = without_value(string.text, name, depth + 1, followed, follow)
         k == 0 || cut!(cuts, first(string.at), last(string.at) + 1, json_literal(said))
         n += k
     end
     text_of(cuts), n
 end
 
-function without_any(text::Bytes, open::Bool, depth)
-    json = open ? nothing : without_json(text, depth)
+function without_any(text::Bytes, open::Bool, depth, followed = nothing, follow::Bool = true)
+    json = open ? nothing : without_json(text, depth, followed)
     json === nothing || return json..., false
     text, n, open = without_keys(text, open)
     for step in (without_url_passwords, without_bearers, without_tokens, without_assigned)
         text, k = step(text)
         n += k
     end
+    if followed !== nothing && follow  # last: what a pattern finds is longer
+        text, k = take_followed(followed, text)
+        n += k
+    end
     text, n, open
 end
 
-function without_value(value::AbstractString, name::AbstractString, depth)
-    if any(((secret, _),) -> endswith(lowercase(name), secret), SECRET_NAMES)
-        return isempty(value) || value == REMOVED ? (String(value), 0) : (REMOVED, 1)
+function without_value(value::AbstractString, name::AbstractString, depth, followed = nothing, follow::Bool = true)
+    if names_secret(name)
+        (isempty(value) || value == REMOVED) && return String(value), 0
+        followed === nothing || note!(followed, value)
+        return REMOVED, 1
     end
-    text, n, _ = without_any(Bytes(String(value)), false, depth)
+    text, n, _ = without_any(Bytes(String(value)), false, depth, followed, follow)
     String(text), n
 end
 
 """
-`remove_secrets(text, open = false) -> (text, n, open)`: `text` with `[removed]` for each secret, how many there were, and
-whether a private key block goes on in the next line (`open`: one does from the line before).
+`remove_secrets(text, open = false; followed) -> (text, n, open)`: `text` with `[removed]` for each secret, how many there
+were, and whether a private key block goes on in the next line (`open`: one does from the line before).
 """
-function remove_secrets(text::AbstractString, open::Bool = false)
-    bytes, n, open = without_any(Bytes(String(text)), open, 0)
+function remove_secrets(text::AbstractString, open::Bool = false; followed = nothing)
+    bytes, n, open = without_any(Bytes(String(text)), open, 0, followed)
     String(bytes), n, open
 end
 
 """
-`remove_secret_value(value, name = "") -> (value, n)`: a setting's value, all of it removed when its name says that it is a
-secret; of a manifest's table or list a copy, with every text in it a setting.
+`remove_secret_value(value, name = ""; followed, follow = true) -> (value, n)`: a setting's value, all of it removed when
+its name says that it is a secret; of a manifest's table or list a copy, with every text in it a setting. `followed`: a
+writer's followed values; `follow`: whether they are taken out of this text (a manifest's keys say which of its texts).
 """
-remove_secret_value(value::AbstractString, name::AbstractString = "") = without_value(value, name, 0)
-remove_secret_value(value, ::AbstractString = "") = (value, 0)
-function remove_secret_value(values::AbstractVector, name::AbstractString = "")
+remove_secret_value(value::AbstractString, name::AbstractString = ""; followed = nothing, follow::Bool = true) =
+    without_value(value, name, 0, followed, follow)
+remove_secret_value(value, ::AbstractString = ""; followed = nothing, follow::Bool = true) = (value, 0)
+function remove_secret_value(values::AbstractVector, name::AbstractString = ""; followed = nothing, follow::Bool = true)
     n = Ref(0)
     counted((value, k)) = (n[] += k; value)
-    Any[counted(remove_secret_value(v, name)) for v in values], n[]
+    Any[counted(remove_secret_value(v, name; followed, follow)) for v in values], n[]
 end
-function remove_secret_value(table::AbstractDict, name::AbstractString = "")
+function remove_secret_value(table::AbstractDict, name::AbstractString = ""; followed = nothing, follow::Bool = true)
     own, n, out = name, 0, TomlTable()
     for said in ("id", "key", "name")
         get(table, said, nothing) isa AbstractString && (own = table[said])
     end
     for (key, value) in table
-        out[key], k = remove_secret_value(value, key == "value" ? own : key)
+        out[key], k = remove_secret_value(value, key == "value" ? own : key; followed, follow = key in MANIFEST_TEXTS)
         n += k
     end
     out, n
@@ -420,10 +477,17 @@ function assigns_secret(text::Bytes)
     false
 end
 
-"""`holds_secret(bytes, path)`: whether the bytes of a source hold a secret; in a program, one that is written out."""
-function holds_secret(data, path::AbstractString)
+"""
+`holds_secret(bytes, path, followed = nothing)`: whether the bytes of a source hold a secret; in a program, one that is
+written out; or a followed value.
+"""
+function holds_secret(data, path::AbstractString, followed = nothing)
     text = Bytes(data)
-    any(ending -> endswith(lowercase(path), ending), PROGRAMS) || return without_any(text, false, 0)[2] > 0
-    without_keys(text, false)[2] > 0 || without_url_passwords(text; program = true)[2] > 0 || without_bearers(text)[2] > 0 ||
-        without_tokens(text)[2] > 0 || assigns_secret(text)
+    found = if any(ending -> endswith(lowercase(path), ending), PROGRAMS)
+        without_keys(text, false)[2] > 0 || without_url_passwords(text; program = true)[2] > 0 ||
+            without_bearers(text)[2] > 0 || without_tokens(text)[2] > 0 || assigns_secret(text)
+    else
+        without_any(text, false, 0, followed)[2] > 0  # what a JSON text names is followed from here on
+    end
+    found || followed !== nothing && take_followed(followed, text)[2] > 0  # anywhere in it, a name's place too
 end

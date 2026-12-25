@@ -1,0 +1,272 @@
+{
+ "manifest": {
+  "created": {
+   "datetime": "2026-12-09T14:42:09Z"
+  },
+  "title": "pendulum1 with k3y-7f2a9c1e4b, starting",
+  "description": "eos is <|endoftext|>",
+  "origin": {
+   "app": "simplicial",
+   "app_version": "0.15.0",
+   "engine_version": "0.15.0",
+   "paperboat_version": "0.17.0"
+  },
+  "source": [
+   {
+    "path": "flows/named.psf",
+    "role": "flow"
+   },
+   {
+    "path": "flows/words.psf",
+    "role": "flow"
+   },
+   {
+    "path": "scripts/send.jl",
+    "role": "script"
+   },
+   {
+    "path": "scripts/words.jl",
+    "role": "script"
+   }
+  ],
+  "results": {
+   "solver": {
+    "name": "rk45"
+   },
+   "table": [
+    {
+     "id": "main",
+     "kind": "changes"
+    }
+   ],
+   "signal": [
+    {
+     "id": "state",
+     "table": "main",
+     "type": "text"
+    },
+    {
+     "id": "out",
+     "table": "main",
+     "type": "text"
+    },
+    {
+     "id": "api_token",
+     "table": "main",
+     "type": "text"
+    },
+    {
+     "id": "echo",
+     "table": "main",
+     "type": "text"
+    },
+    {
+     "id": "pendulum1.angle",
+     "table": "main",
+     "type": "f64"
+    }
+   ]
+  },
+  "extensions": {
+   "simplicial": {
+    "block": "pendulum1",
+    "note": "sent to k3y-7f2a9c1e4b",
+    "param": [
+     {
+      "name": "url",
+      "value": "https://example.org/k3y-7f2a9c1e4b/x"
+     }
+    ]
+   }
+  }
+ },
+ "sources": [
+  {
+   "path": "flows/named.psf",
+   "text": "{\"variables\": [{\"name\": \"api_token\", \"value\": \"k3y-7f2a9c1e4b\"}, {\"name\": \"secret\", \"value\": \"pendulum1\"}]}\n"
+  },
+  {
+   "path": "flows/words.psf",
+   "copied": "sources/flows/words.psf",
+   "text": "{\"nodes\": [{\"id\": \"states\", \"params\": {\"value\": \"starting\"}}], \"note\": \"<|endoftext|> restarting\"}\n"
+  },
+  {
+   "path": "scripts/send.jl",
+   "text": "post(\"https://example.org/k3y-7f2a9c1e4b\")\n"
+  },
+  {
+   "path": "scripts/words.jl",
+   "copied": "sources/scripts/words.jl",
+   "text": "println(\"starting <|endoftext|>\")\n"
+  }
+ ],
+ "tables": {
+  "main": {
+   "t": [
+    "0000000000000000",
+    "3fe0000000000000",
+    "3ff0000000000000",
+    "3ff8000000000000"
+   ],
+   "state": [
+    "starting",
+    "running",
+    "restarting",
+    "finished"
+   ],
+   "out": [
+    "a<|endoftext|>",
+    "b k3y-7f2a9c1e4b c",
+    "pendulum1",
+    "d"
+   ],
+   "api_token": [
+    "col-9d8e7f6a",
+    "col-9d8e7f6a",
+    "plainword",
+    ""
+   ],
+   "echo": [
+    "sent col-9d8e7f6a",
+    "plainword",
+    "sent col-9d8e7f6a",
+    null
+   ],
+   "pendulum1.angle": [
+    "3fb999999999999a",
+    "3fc999999999999a",
+    "3fd3333333333333",
+    "3fd999999999999a"
+   ]
+  }
+ },
+ "events": [
+  {
+   "t": "0000000000000000",
+   "kind": "state",
+   "name": "pendulum1.angle",
+   "value": "starting",
+   "note": "k3y-7f2a9c1e4b accepted"
+  },
+  {
+   "t": "3ff0000000000000",
+   "kind": "set",
+   "name": "url",
+   "value": "https://example.org/k3y-7f2a9c1e4b",
+   "note": null
+  },
+  {
+   "t": "3ff8000000000000",
+   "kind": "set",
+   "name": "api_token",
+   "value": "ev-5c6d7e8f9a",
+   "note": null
+  },
+  {
+   "t": "3ff8000000000000",
+   "kind": "state",
+   "name": "reply",
+   "value": "got ev-5c6d7e8f9a",
+   "note": null
+  }
+ ],
+ "parameters": [
+  {
+   "kind": "variable",
+   "name": "api_token",
+   "value": "starting",
+   "type": "text",
+   "unit": null,
+   "path": "api_token",
+   "description": null
+  },
+  {
+   "kind": "variable",
+   "name": "eos_token",
+   "value": "<|endoftext|>",
+   "type": "text",
+   "unit": null,
+   "path": "eos_token",
+   "description": null
+  },
+  {
+   "kind": "variable",
+   "name": "greeting",
+   "value": "starting <|endoftext|> restarting",
+   "type": "text",
+   "unit": null,
+   "path": "greeting",
+   "description": null
+  },
+  {
+   "kind": "parameter",
+   "name": "value",
+   "value": "k3y-7f2a9c1e4b",
+   "type": "text",
+   "unit": null,
+   "path": "hello.value",
+   "description": null
+  },
+  {
+   "kind": "parameter",
+   "name": "value",
+   "value": "hunter2",
+   "type": "text",
+   "unit": null,
+   "path": "mail_password.value",
+   "description": null
+  },
+  {
+   "kind": "parameter",
+   "name": "subject",
+   "value": "hello",
+   "type": "text",
+   "unit": null,
+   "path": "mail_password.subject",
+   "description": null
+  },
+  {
+   "kind": "parameter",
+   "name": "value",
+   "value": "hunter2",
+   "type": "text",
+   "unit": null,
+   "path": "echo.value",
+   "description": null
+  },
+  {
+   "kind": "prop",
+   "name": "label",
+   "value": "pendulum1 arm",
+   "type": "text",
+   "unit": null,
+   "path": "pendulum1.label",
+   "description": null
+  },
+  {
+   "kind": "parameter",
+   "name": "value",
+   "value": "row k3y-7f2a9c1e4b of pendulum1",
+   "type": "text",
+   "unit": null,
+   "path": "reader.value",
+   "description": "reads k3y-7f2a9c1e4b"
+  }
+ ],
+ "log": [
+  {
+   "wall": "2026-12-09T14:42:07Z",
+   "t": "0000000000000000",
+   "level": "info",
+   "source": "pendulum1",
+   "text": "starting; GET /k3y-7f2a9c1e4b/state"
+  },
+  {
+   "wall": "2026-12-09T14:42:08Z",
+   "t": null,
+   "level": "info",
+   "source": "flow",
+   "text": "eos <|endoftext|>, finished"
+  }
+ ]
+}

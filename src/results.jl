@@ -377,22 +377,28 @@ mutable struct TableRows
     types::Vector{String}
     io::IO
     rows::Int
-    texts::Dict{Int, NTuple{2, String}}  # by text column: its last cell, and what of it is written
+    # by text column, in the columns' order: its last cell, what of it is written and how many values were followed then
+    texts::OrderedDict{Int, Tuple{String, String, Int}}
     removed::Int                         # the secrets left out: a text is looked at, and counted, as it changes
+    followed::Followed                   # the writer's
 end
 # a file the service writes has its secrets taken out, and counted, there
-TableRows(entry, ids, types, io) =
-    TableRows(entry, ids, types, io, 0, io isa SentRows ? Dict() : Dict(i => ("", "") for (i, ty) in enumerate(types) if ty == "text"), 0)
+function TableRows(entry, ids, types, io, followed)
+    texts = OrderedDict{Int, Tuple{String, String, Int}}()
+    io isa SentRows || foreach(i -> types[i] == "text" && (texts[i] = ("", "", 0)), eachindex(types))
+    TableRows(entry, ids, types, io, 0, texts, 0, followed)
+end
 function Base.push!(r::TableRows, row)
     length(row) == length(r.ids) || throw(PbrError("table $(r.entry["id"]): $(length(row)) values for $(length(r.ids)) columns"))
     cells = Union{Nothing, String}[format_typed(v, ty) for (v, ty) in zip(row, r.types)]
-    for (i, (given, kept)) in r.texts
+    for (i, (given, kept, followed)) in r.texts
         cells[i] === nothing && continue
-        if cells[i] != given
-            given = cells[i]
-            kept, n = remove_secret_value(given, r.ids[i])
-            r.texts[i] = (given, kept)
-            r.removed += n
+        changed = cells[i] != given
+        if changed || followed != r.followed.count  # one more value followed: it is looked at again
+            out, n = remove_secret_value(cells[i], r.ids[i]; followed = r.followed)
+            (changed || out != kept) && (r.removed += n)
+            kept = out
+            r.texts[i] = (cells[i], kept, r.followed.count)
         end
         cells[i] = kept
     end
@@ -487,6 +493,14 @@ mutable struct ResultsWriter
     removed_wall::Union{Nothing, String}   # and the wall time of the first log line one was left out of
     key_open::Bool                         # a private key goes on in the log's next line
     not_copied::Vector{String}             # the sources that hold one
+    followed::Followed                     # the values removed for their names
+end
+
+# The manifest without secrets, and how many there were: gone through twice, as what any of it names is taken out of all
+# of it
+function manifest_without(m, followed::Followed)
+    remove_secret_value(m; followed)
+    remove_secret_value(m; followed)
 end
 
 function _require_results_1_1!(w::ResultsWriter, reason::AbstractString)
@@ -515,17 +529,19 @@ function ResultsWriter(target::AbstractString, manifest = nothing; copy_limit::I
     get!(() -> Any[], section, "table")
     get!(() -> Any[], section, "signal")
     results_doubles!(m)
-    sent = isdir(target) ? nothing : send_file(target, m, given)  # the service makes zips only
+    # the service makes zips only, and copies no more of its sources than its own limit
+    sent = isdir(target) || copy_limit > COPY_LIMIT ? nothing : send_file(target, m, given)
     sent === nothing || return ResultsWriter(m, caller_kv, copy_limit, 0, OrderedDict{String, TableRows}(), sent,
-                                             false, nothing, 0, 0, nothing, false, String[])
-    said, removed = remove_secret_value(m)
+                                             false, nothing, 0, 0, nothing, false, String[], Followed())
+    followed = Followed()
+    said, removed = manifest_without(m, followed)
     ResultsWriter(m, caller_kv, copy_limit, 0, OrderedDict{String, TableRows}(), PbrWriter(target, said; kind = RESULTS),
-                  false, nothing, 0, removed, nothing, false, String[])
+                  false, nothing, 0, removed, nothing, false, String[], followed)
 end
 
 # The manifest as it is now, less its secrets, to the file being written
 function say_manifest!(w::ResultsWriter)
-    w.w.manifest, w.manifest_removed = remove_secret_value(w.manifest)
+    w.w.manifest, w.manifest_removed = manifest_without(w.manifest, w.followed)
     write_manifest(w.w)
 end
 
@@ -581,7 +597,7 @@ end
 function begin_table!(w::ResultsWriter, table_id, ids, columns = nothing)
     entry = table_entry!(w, table_id)
     types = column_types!(w, table_id, ids, columns)
-    w.tables[table_id] = TableRows(entry, ids, types, rows_io(w.w, w, entry, ids))
+    w.tables[table_id] = TableRows(entry, ids, types, rows_io(w.w, w, entry, ids), w.followed)
 end
 
 function rows_io(to::PbrWriter, w, entry, ids)
@@ -626,19 +642,24 @@ function add_source!(w::ResultsWriter, path::AbstractString, data; copied = noth
     end
     entry["sha256"] = "sha256:" * bytes2hex(SHA.sha256(bytes))
     entry["bytes"] = length(bytes)
-    fits = is_plain_text(bytes) && w.copied + length(bytes) <= w.copy_limit
-    if fits && holds_secret(bytes, path)
-        push!(w.not_copied, String(path))
+    keep_source!(w.w, w, entry, String(path), bytes, is_plain_text(bytes) && w.copied + length(bytes) <= w.copy_limit,
+                 copied, role)
+    w
+end
+
+# A source's copy: of plain text within the limit that holds no secret
+function keep_source!(to::PbrWriter, w, entry, path, bytes, fits, copied, role)
+    if fits && holds_secret(bytes, path, w.followed)
+        push!(w.not_copied, path)
         fits = false
     end
     if fits
         entry["copied"] = something(copied, source_copy(path))
         w.copied += length(bytes)
-        add_part!(w.w, entry["copied"], bytes; type = media_type(path), role = "source")
+        add_part!(to, entry["copied"], bytes; type = media_type(path), role = "source")
     else
         delete!(entry, "copied")
     end
-    w
 end
 
 # Rows of a part, its header before the first ones: more may follow
@@ -680,7 +701,8 @@ function write_events!(w::ResultsWriter, rows)
         for h in ("kind", "name", "value", "note")
             text = text_cell(row[h])
             text === nothing && continue
-            row[h], n = remove_secret_value(text, h == "value" ? name : "")
+            row[h], n = remove_secret_value(text, h == "value" ? name : "";
+                                            followed = h in ("value", "note") ? w.followed : nothing)
             w.removed += n
         end
     end
@@ -719,12 +741,13 @@ function write_parameters!(w::ResultsWriter, rows)
     w.w isa SentFile && return send_records(w.w, "parameters", rows, PARAMETERS_HEADER)
     for d in rows
         if d["type"] == "text" && d["value"] !== nothing
-            d["value"], n = remove_secret_value(d["value"], something(text_cell(get(d, "name", nothing)), ""))
+            named = secret_by(something(text_cell(get(d, "name", nothing)), ""), text_cell(get(d, "path", nothing)))
+            d["value"], n = remove_secret_value(d["value"], named; followed = w.followed)
             w.removed += n
         end
         description = text_cell(get(d, "description", nothing))
         description === nothing && continue
-        d["description"], n = remove_secret_value(description)
+        d["description"], n = remove_secret_value(description; followed = w.followed)
         w.removed += n
     end
     write_rows!(w, "parameters.csv", "parameters", PARAMETERS_HEADER, rows, (h, v) -> text_cell(v))
@@ -744,7 +767,7 @@ function write_log!(w::ResultsWriter, rows)
         source, text = text_cell(source), text_cell(text)
         source === nothing || ((source, n, _) = remove_secrets(source))
         if text !== nothing
-            text, k, w.key_open = remove_secrets(text, w.key_open)
+            text, k, w.key_open = remove_secrets(text, w.key_open; followed = w.followed)
             n += k
         end
         n > 0 && w.removed_wall === nothing && (w.removed_wall = wall)
@@ -838,6 +861,20 @@ function Base.flush(io::SentRows)
     isempty(rows) || send(io.to, "/results/rows", rows; query = ["table" => io.table], type = "text/csv")
     io.sent = time()
     nothing
+end
+
+# The service takes the copy or leaves it out, and follows what a source names; it logs what it left out
+function keep_source!(to::SentFile, w, entry, path, bytes, fits, copied, role)
+    query = ["path" => path]
+    copied === nothing || push!(query, "copied" => copied)
+    role === nothing || push!(query, "role" => role)
+    answer = fits ? JSON3.read(send(to, "/source", bytes; query, type = "application/octet-stream")) : nothing
+    if answer !== nothing && get(answer, :copied, nothing) !== nothing
+        entry["copied"] = String(answer.copied)
+        w.copied += length(bytes)
+    else
+        delete!(entry, "copied")
+    end
 end
 
 function rows_io(to::SentFile, w, entry, ids)

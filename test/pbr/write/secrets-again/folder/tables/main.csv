@@ -1,0 +1,5 @@
+t,state,out,api_token,echo,pendulum1.angle
+0,starting,a<|endoftext|>,[removed],sent [removed],0.1
+0.5,running,b [removed] c,[removed],plainword,0.2
+1,restarting,[removed],[removed],sent [removed],0.3
+1.5,finished,d,"",,0.4
