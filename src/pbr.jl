@@ -758,7 +758,8 @@ is_text_part(p::PbrPart) = p.type === nothing || is_text_type(p.type)
 Base.show(io::IO, p::PbrPart) = print(io, "PbrPart(", repr(p.path), ", ", repr(p.type), ", listed = ", p.listed, ")")
 
 """
-A container opened for reading (`read_pbr`): `source`, `form` (`:zip` or `:folder`), `manifest` (as read, ordered),
+A container opened for reading (`read_pbr`): `source`, as it was given, `path`, the whole path it was then (the session
+may go to another folder), `form` (`:zip` or `:folder`), `manifest` (as read, ordered),
 `kind`, `version`, `kind_version`, `state`, `stopped` (a `writing` container: its text parts end at their last whole
 line), `opens` (`:kind` when this library knows the kind and its major, else `:container`), `kind_spec`, `parts`
 (every part but the manifest, in path order) and `unknown` (what a reader of container 1.0 and of the kind doesn't
@@ -766,6 +767,7 @@ know: kept, and counted).
 """
 struct PbrContainer
     source::String
+    path::String
     form::Symbol
     zip::Union{Nothing, ZipArchives.ZipReader}
     entries::Dict{String, Any}  # path → the zip's entry index, the folder's file, or in a session what the service has
@@ -789,7 +791,7 @@ function major_minor(v, what)
     parse(Int, m[1]), parse(Int, m[2])
 end
 
-function folder_entries(source::String)
+function folder_entries(source::String, at::String)
     names = String[]
     walk(dir, rel) = for n in sort(readdir(dir))
         full = joinpath(dir, n)
@@ -797,10 +799,10 @@ function folder_entries(source::String)
         islink(full) && throw(PbrRefused(:link, "$r is a symbolic link"; path = r))
         isdir(full) ? walk(full, r) : push!(names, r)
     end
-    walk(source, "")
+    walk(at, "")
     check_paths(names)
     PBR_MANIFEST in names || throw(PbrRefused(:not_container, "no $PBR_MANIFEST in $source"))
-    Dict{String, Any}(n => joinpath(source, split(n, '/')...) for n in names)
+    Dict{String, Any}(n => joinpath(at, split(n, '/')...) for n in names)
 end
 
 function zip_entries(source::String)
@@ -841,10 +843,11 @@ Open a container, the zip form or the folder form. A `PbrRefused` when a reader 
 """
 function read_pbr(path::AbstractString)
     source = String(path)
-    form = isdir(source) ? :folder : :zip
-    z, entries = nothing, service_entries(source)  # through a session's socket, when it reaches the file
+    at = joinpath(splitpath(abspath(source)))  # without a slash at its end
+    form = isdir(at) ? :folder : :zip
+    z, entries = nothing, service_entries(source, at)  # through a session's socket, when it reaches the file
     if entries === nothing
-        z, entries = form == :folder ? (nothing, folder_entries(source)) : zip_entries(source)
+        z, entries = form == :folder ? (nothing, folder_entries(source, at)) : zip_entries(source)
     end
     raw = raw_bytes(z, entries, PBR_MANIFEST)
     length(raw) > PBR_MANIFEST_LIMIT && throw(PbrRefused(:not_container, "$PBR_MANIFEST is over 1 MiB"))
@@ -871,7 +874,7 @@ function read_pbr(path::AbstractString)
     for n in sort([n for n in keys(entries) if n != PBR_MANIFEST]; by = codeunits)
         parts[n] = PbrPart(n, haskey(listed, n), get(listed, n, TomlTable()))
     end
-    c = PbrContainer(source, form, z, entries, m, kind, m["version"], kind_version, state, state == "writing",
+    c = PbrContainer(source, at, form, z, entries, m, kind, m["version"], kind_version, state, state == "writing",
                      spec === nothing ? :container : :kind, spec, parts, String[])
     append!(c.unknown, container_unknown(c))
     c
