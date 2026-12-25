@@ -196,7 +196,7 @@ end
 end
 
 using JulixBase: PbrWriter, add_part!, ResultsWriter, add_source!, write_table!, write_events!, write_parameters!,
-    write_log!, rewrite_results, rewrite_pbr, element_ids
+    write_log!, rewrite_results, rewrite_pbr, element_ids, abort!
 using Base64: base64decode
 
 # The fixtures' JSON form to the values a caller gives
@@ -366,6 +366,42 @@ end
         @test !ispath(joinpath(tmp, ".no-t.pbr.writing"))
         @test_throws PbrError load_results(joinpath(FIXTURES, "read", "container", "unknown-kind", "file.pbr"))
         @test_throws PbrRefused load_results(joinpath(FIXTURES, "read", "container", "newer-major", "file.pbr"))
+    end
+end
+
+@testset "pbr: a run's writer holds its mark while it writes, and the mark is no part (container.md 1.6)" begin
+    mktempdir() do tmp
+        out = joinpath(tmp, "run.pbr")
+        folder = joinpath(tmp, ".run.pbr.writing")
+        manifest = (kind = "results", kind_version = "1.0", created = PbrTime("2026-12-09T14:42:09Z"))
+        w = PbrWriter(out, manifest)
+        add_part!(w, "note.txt", "hello"; type = "text/plain")
+        if !Sys.iswindows()
+            @test read(joinpath(folder, ".writer"), String) == gethostname()
+            # LOCK_SH | LOCK_NB (5) is refused while it is held: what tells `pbr find` that the run is being written
+            @test open(f -> ccall(:flock, Cint, (Cint, Cint), fd(f), 5), joinpath(folder, ".writer")) != 0
+        end
+        @test collect(keys(read_pbr(folder).parts)) == ["note.txt"]
+        # a run that stopped leaves its mark behind: a reader skips it, and so does a rewrite of what is there
+        left = joinpath(tmp, "left")
+        cp(folder, left)
+        write(joinpath(left, ".writer"), "another-computer")
+        @test collect(keys(read_pbr(left).parts)) == ["note.txt"]
+        close(w; form = :folder)
+        @test readdir(out) == ["manifest.toml", "note.txt"]
+        abort!(PbrWriter(joinpath(tmp, "gone.pbr"), manifest))
+        @test !ispath(joinpath(tmp, ".gone.pbr.writing"))
+        if !Sys.iswindows()
+            # thrown away without close, in a session that goes on: once it is collected, nobody holds its mark
+            made(out) = Ref{Any}(PbrWriter(out, manifest))  # held by the Ref alone
+            free(mark) = open(f -> ccall(:flock, Cint, (Cint, Cint), fd(f), 5), mark) == 0
+            mark = joinpath(tmp, ".thrown.pbr.writing", ".writer")
+            held = made(joinpath(tmp, "thrown.pbr"))
+            @test !free(mark)
+            held[] = nothing
+            GC.gc()
+            @test free(mark)
+        end
     end
 end
 
