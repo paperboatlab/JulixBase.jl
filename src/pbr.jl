@@ -768,7 +768,7 @@ struct PbrContainer
     source::String
     form::Symbol
     zip::Union{Nothing, ZipArchives.ZipReader}
-    entries::Dict{String, Any}  # path → the zip's entry index, or the folder's file
+    entries::Dict{String, Any}  # path → the zip's entry index, the folder's file, or in a session what the service has
     manifest::TomlTable
     kind::String
     version::String
@@ -842,7 +842,10 @@ Open a container, the zip form or the folder form. A `PbrRefused` when a reader 
 function read_pbr(path::AbstractString)
     source = String(path)
     form = isdir(source) ? :folder : :zip
-    z, entries = form == :folder ? (nothing, folder_entries(source)) : zip_entries(source)
+    z, entries = nothing, service_entries(source)  # through a session's socket, when it reaches the file
+    if entries === nothing
+        z, entries = form == :folder ? (nothing, folder_entries(source)) : zip_entries(source)
+    end
     raw = raw_bytes(z, entries, PBR_MANIFEST)
     length(raw) > PBR_MANIFEST_LIMIT && throw(PbrRefused(:not_container, "$PBR_MANIFEST is over 1 MiB"))
     m = try
@@ -900,7 +903,8 @@ end
 
 function raw_bytes(z, entries, path)
     e = entries[path]
-    e isa Vector{UInt8} && return e
+    e isa Vector{UInt8} && return copy(e)
+    e isa ServicePart && return part_bytes(e)
     z === nothing ? read(e) : ZipArchives.zip_readentry(z, e)
 end
 
@@ -938,6 +942,7 @@ still `writing`).
 function check_part(c::PbrContainer, path::AbstractString)
     part = c.parts[path]
     (!part.listed || c.stopped) && return :unchecked
+    c.entries[path] isa ServicePart && return c.entries[path].hash
     data = raw_bytes(c.zip, c.entries, path)
     part.sha256 == bytes2hex(SHA.sha256(data)) && part.bytes == length(data) ? :ok : :wrong
 end

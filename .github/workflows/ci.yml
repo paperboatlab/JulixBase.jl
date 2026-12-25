@@ -34,12 +34,33 @@ jobs:
         run: sudo apt-get install -y -qq ninja-build >/dev/null && JOBS=4 test/make_stations.sh "$SIMPLICIAL_COMMIT" "$PWD/stations"
       - uses: actions/upload-artifact@v4
         with: { name: stations, path: stations }
+  # The paperboatd and the pbr service of the session tests (test/session.jl), at the paperboat commit in test/pbr/PIN
+  paperboat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: paperboat-bin
+          key: paperboatd-${{ hashFiles('test/pbr/PIN') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          git clone -q --filter=blob:none https://github.com/paperboatlab/paperboat /tmp/paperboat
+          git -C /tmp/paperboat checkout -q "$(cat test/pbr/PIN)"
+          /tmp/paperboat/scripts/apt-install.sh ninja-build g++-14
+          for t in paperboatd paperboat-pbr; do CC=gcc-14 CXX=g++-14 BUILD_TYPE=Release JOBS=4 TARGET=$t /tmp/paperboat/scripts/build.sh; done
+          mkdir -p paperboat-bin && cp /tmp/paperboat/build/{paperboatd,paperboat-pbr} paperboat-bin/
+      - run: tar -cf paperboat-bin.tar paperboat-bin  # an artifact keeps no x bit
+      - uses: actions/upload-artifact@v4
+        with: { name: paperboat-bin, path: paperboat-bin.tar }
   # The parity proof (J2, JulixBase.jl#13): the tests on every platform Julia runs on, each writing the parity
   # fixtures' digests, which must be identity.txt's, the bits paperboat-station gives on every platform (W5). Windows
   # arm64 has no Julia build. GitHub often has no Mac to give, and a job that gets none fails: so a pull request runs on
   # the other three, and on a Mac of ours before the merge; main runs on all five.
   julia:
-    needs: stations
+    needs: [stations, paperboat]
     strategy:
       fail-fast: false
       matrix:
@@ -49,6 +70,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: stations, path: test/stations }
+      - if: matrix.platform == 'linux-x86_64'
+        uses: actions/download-artifact@v4
+        with: { name: paperboat-bin }
+      - if: matrix.platform == 'linux-x86_64'
+        run: tar -xf paperboat-bin.tar && echo "JULIXBASE_PBR_BIN=$PWD/paperboat-bin" >> "$GITHUB_ENV"
       - uses: julia-actions/setup-julia@v2
         with: { version: "1.11" }
       - uses: julia-actions/cache@v2
