@@ -1,0 +1,5 @@
+t,kind,name,value,note
+0,state,pendulum1.angle,starting,[removed] accepted
+1,set,url,https://example.org/[removed],
+1.5,set,api_token,[removed],
+1.5,state,reply,got [removed],

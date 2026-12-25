@@ -131,6 +131,27 @@ end
     end
 end
 
+@testset "results: a value removed for its name is followed" begin
+    key = "k3y-" * "7f2a9c1e4b"  # made of pieces, so that no scanner takes this file for a leak
+    mktempdir() do tmp
+        path = joinpath(tmp, "a.pbr")
+        signals = [(id = i, table = "main", type = "text") for i in ("state", "api_token")]
+        w = ResultsWriter(path, merge(MADE, (results = (table = [(id = "main", kind = "changes")], signal = signals),)))
+        # a cell looked at before the value was known is looked at again, though it is the same
+        write_table!(w, "main", (t = [0.0, 1.0, 2.0], state = fill("x $key", 3), api_token = ["letters-only", key, key]))
+        close(w; form = :folder)
+        @test readlines(joinpath(path, "tables", "main.csv")) ==
+              ["t,state,api_token", "0,x $key,[removed]", "1,x $key,[removed]", "2,x [removed],[removed]"]
+    end
+    followed = JulixBase.Followed()
+    for value in [["tok-$(lpad(i, 4, '0'))-abc" for i in 0:39]; "abc12345"; "abc12345xyz"; "letters-only"; "12345678"; "a1b2c3"]
+        JulixBase.note!(followed, value)
+    end
+    @test followed.count == 42  # from 8 characters, with a letter and a digit
+    text, n = JulixBase.take_followed(followed, Vector{UInt8}("x abc12345xyz abc12345 tok-0031-abc letters-only 12345678 a1b2c3"))
+    @test (String(text), n) == ("x [removed] [removed] [removed] letters-only 12345678 a1b2c3", 3)  # the longest first
+end
+
 @testset "results: events that name a signal after some that do not" begin
     mktempdir() do tmp
         path = joinpath(tmp, "a.pbr")
