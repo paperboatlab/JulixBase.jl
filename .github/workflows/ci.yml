@@ -36,19 +36,15 @@ jobs:
         with: { name: stations, path: stations }
   # The parity proof (J2, JulixBase.jl#13): the tests on every platform Julia runs on, each writing the parity
   # fixtures' digests, which must be identity.txt's, the bits paperboat-station gives on every platform (W5). Windows
-  # arm64 has no Julia build.
+  # arm64 has no Julia build. GitHub often has no Mac to give, and a job that gets none fails: so a pull request runs on
+  # the other three, and on a Mac of ours before the merge; main runs on all five.
   julia:
     needs: stations
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-24.04, platform: linux-x86_64 }
-          - { os: ubuntu-24.04-arm, platform: linux-arm64 }
-          - { os: macos-15-intel, platform: macos-x86_64 }
-          - { os: macos-15, platform: macos-arm64 }
-          - { os: windows-2025, platform: windows-x86_64 }
-    runs-on: ${{ matrix.os }}
+        platform: ${{ fromJSON(github.event_name == 'pull_request' && '["linux-x86_64", "linux-arm64", "windows-x86_64"]' || '["linux-x86_64", "linux-arm64", "macos-x86_64", "macos-arm64", "windows-x86_64"]') }}
+    runs-on: ${{ fromJSON('{"linux-x86_64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","macos-x86_64":"macos-15-intel","macos-arm64":"macos-15","windows-x86_64":"windows-2025"}')[matrix.platform] }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -64,7 +60,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: "parity-${{ matrix.platform }}", path: "digests-${{ matrix.platform }}.txt", if-no-files-found: error }
-  # every platform against every other and identity.txt (simplicial's parity_compare.py, at SIMPLICIAL_COMMIT)
+  # every platform that ran against every other and identity.txt (simplicial's parity_compare.py, at SIMPLICIAL_COMMIT)
   parity:
     needs: julia
     if: ${{ !cancelled() }}
@@ -74,4 +70,4 @@ jobs:
         with: { name: stations, path: stations }
       - uses: actions/download-artifact@v4
         with: { pattern: parity-*, path: digests, merge-multiple: true }
-      - run: python3 -I stations/parity_compare.py --expect 5 --identity stations/identity.txt digests/*.txt
+      - run: python3 -I stations/parity_compare.py --expect ${{ github.event_name == 'pull_request' && 3 || 5 }} --identity stations/identity.txt digests/*.txt
