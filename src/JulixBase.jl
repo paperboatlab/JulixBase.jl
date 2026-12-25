@@ -16,6 +16,7 @@ using Sockets: Sockets
 using TOML: TOML
 using Artifacts: Artifacts
 using Libdl: Libdl
+using LinearAlgebra: I, Symmetric, UniformScaling, cross, det, eigvecs, tr
 using Downloads: Downloads
 using p7zip_jll: p7zip_jll
 using ZipArchives: ZipArchives
@@ -31,6 +32,7 @@ export StationResult, SystemRun, FlowRun, recorded, linearize, set_variable!
 export Series, Event, ResultSeries, eachsample, timeinfo, isuniform
 export window, findtime, resample, synchronize, addevent, addevent!, deleteevent, deleteevent!, events
 export Results, load_results, save_results, PbrError, PbrRefused
+export mass_properties, reframe
 
 include("session.jl")
 include("simulate.jl")
@@ -45,6 +47,7 @@ include("linearize.jl")
 include("psf.jl")
 include("pbr_service.jl")
 include("results.jl")
+include("mesh.jl")
 
 """`reset_queues!()`: drop every recorded event and run (a kernel `reset`)."""
 function reset_queues!()
