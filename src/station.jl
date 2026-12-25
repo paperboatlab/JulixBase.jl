@@ -44,6 +44,11 @@ end
 
 function station_error(st::Station, r::Integer, what)
     msg = text(st.instance, i32(st.instance, "pb_error"))
+    # a run keeps more the longer it is and the smaller its step. A station's own words for it change with the engine
+    # it was built with, and none has the limit's figure
+    what == "pb_run_step" && occursin(r"out of memory|bad_alloc", something(msg, "")) &&
+        (msg = "out of memory: the run needs more than the $(STATION_MEMORY >> 30) GiB a station gets; " *
+               "use a larger dt or a shorter duration")
     StationError("$what: $(get(PB_STATUS, Int(r), "status $r"))$(isempty(something(msg, "")) ? "" : ": " * msg)")
 end
 

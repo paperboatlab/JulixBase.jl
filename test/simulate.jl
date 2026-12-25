@@ -125,6 +125,16 @@ end
     @test_throws "a run needs an end" simulate(tank, endless)
     # a run the module refuses says why, the system's own as a flow's
     @test_throws "clock steps" simulate(tank; u = 0.7, duration = 300000, dt = 0.01)
+    # one that fills the station's memory says so, and what needs less of it. A copy of its own: here its store gets
+    # 4 MiB more than it holds, in place of the 1 GiB. The level keeps rising, so the tank is drawn anew at every step,
+    # which the module keeps until the run ends
+    full = Station(cp(station_path("Tank"), joinpath(mktempdir(), "tank.pst")))
+    inst = full.station.instance
+    JulixBase.limit_memory!(inst.store, length(JulixBase.memory(inst)) + 4 << 20)
+    said = "StationError: pb_run_step: failed: out of memory: the run needs more than the 1 GiB a station gets; " *
+           "use a larger dt or a shorter duration"
+    rising = (t = [0.0, 1e4], u = [0.0, 1e3])
+    @test_throws said simulate(full; u = rising, duration = 1e4, dt = 0.01)
     # a name in p that the station's type doesn't have is named, with the nearest one it has
     @test_throws "has no prop \"taau\" (did you mean tau?)" Station(station_path("Tank"); p = (taau = 2,))
     @test_throws "has no prop \"nope\"; it has" simulate(tank; p = (nope = 1,), duration = 0.1)

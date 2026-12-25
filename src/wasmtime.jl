@@ -222,6 +222,9 @@ end
 
 # Each instance's store: 1 GiB of linear memory and one instance (module_cache::limit, kStationMemory)
 const STATION_MEMORY = Int64(1) << 30
+# memory, table elements, instances, tables, memories (-1: Wasmtime's default)
+limit_memory!(store, bytes) =
+    @wt wasmtime_store_limiter(Cvoid, (Ptr{Cvoid}, Int64, Int64, Int64, Int64, Int64), store, bytes, -1, 1, -1, 1)
 
 # The value slots of an unchecked call: 16 bytes each, little-endian (wasmtime_val_raw_t)
 const Slots = Vector{UInt64}
@@ -301,8 +304,7 @@ end
 function Instance(m::WasmModule; limit::Bool = true)
     store = @wt wasmtime_store_new(Ptr{Cvoid}, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}), m.engine.ptr, C_NULL, C_NULL)
     context = @wt wasmtime_store_context(Ptr{Cvoid}, (Ptr{Cvoid},), store)
-    # memory, table elements, instances, tables, memories (-1: Wasmtime's default)
-    limit && @wt wasmtime_store_limiter(Cvoid, (Ptr{Cvoid}, Int64, Int64, Int64, Int64, Int64), store, STATION_MEMORY, -1, 1, -1, 1)
+    limit && limit_memory!(store, STATION_MEMORY)
     wasi = @wt wasi_config_new(Ptr{Cvoid}, ())
     @wt wasi_config_inherit_stderr(Cvoid, (Ptr{Cvoid},), wasi)
     check(@wt(wasmtime_context_set_wasi(Ptr{Cvoid}, (Ptr{Cvoid}, Ptr{Cvoid}), context, wasi)), "wasi")
