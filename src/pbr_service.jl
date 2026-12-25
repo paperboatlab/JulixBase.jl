@@ -144,30 +144,30 @@ struct ServicePart
     file::ServiceFile
     path::String
     hash::Symbol
-    source::String
+    at::String  # the file's whole path
     was::Any
 end
 
 # Which file is there; a folder's own say nothing of its parts
-file_mark(source) = (s = stat(source); isdir(s) ? nothing : (s.inode, s.size, s.mtime))
+file_mark(at) = (s = stat(at); isdir(s) ? nothing : (s.inode, s.size, s.mtime))
 
 function part_bytes(p::ServicePart)
     data = ask_of(p.file, "GET", "part"; query = ["part" => p.path])
-    file_mark(p.source) == p.was ||  # the service opens the file again for each part
-        throw(PbrError("$(p.source) has changed since it was opened: open it again"))
+    file_mark(p.at) == p.was ||  # the service opens the file again for each part
+        throw(PbrError("$(p.file.given) has changed since it was opened: open it again"))
     data
 end
 
 # A container's entries through the session's socket, or nothing: the socket doesn't reach it, or the service refuses it,
 # and the library then refuses it itself, with its own reason
-function service_entries(source::String)
+function service_entries(source::String, at::String)
     file = service_file(source; last_link = true)
     file === nothing && return nothing
     try
-        was = file_mark(source)
+        was = file_mark(at)
         entries = Dict{String, Any}(PBR_MANIFEST => ask_of(file, "GET", "manifest"; query = ["as" => "toml"]))
         for p in JSON3.read(ask_of(file, "GET", "parts")).parts
-            entries[String(p.path)] = ServicePart(file, String(p.path), Symbol(p.hash), source, was)
+            entries[String(p.path)] = ServicePart(file, String(p.path), Symbol(p.hash), at, was)
         end
         entries
     catch e

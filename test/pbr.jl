@@ -369,6 +369,19 @@ end
     end
 end
 
+@testset "pbr: a file is read on after the session has gone to another folder ($form)" for form in (:zip, :folder)
+    mktempdir() do tmp
+        mkpath(joinpath(tmp, "runs"))
+        cd(tmp) do
+            save_results("runs/a.pbr", (t = [0.0], x = [1.0]); form)
+        end
+        c = cd(() -> read_pbr("runs/a.pbr"), tmp)
+        @test c.source == "runs/a.pbr" && isabspath(c.path) && ispath(c.path)
+        @test realpath(c.path) == realpath(joinpath(tmp, "runs", "a.pbr"))
+        @test startswith(String(read_part(c, "tables/main.csv")), "t,x\n")
+    end
+end
+
 @testset "pbr: the manifest's TOML" begin
     m = JulixBase.read_toml("""
         # a comment
