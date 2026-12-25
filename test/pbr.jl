@@ -5,7 +5,7 @@
 
 using OrderedCollections: OrderedDict
 using Dates: DateTime
-using JulixBase: read_pbr, csv_part, check_part, read_part, format_double, parse_double, CsvRows, PbrTime
+using JulixBase: read_pbr, edit_marks, is_edited, csv_part, check_part, read_part, format_double, parse_double, CsvRows, PbrTime
 
 const FIXTURES = get(ENV, "PBR_FIXTURES", joinpath(@__DIR__, "pbr"))
 
@@ -101,6 +101,9 @@ function check_read(path, expected)
     @test Dict(p => Dict("listed" => part.listed, "hash" => string(check_part(c, p))) for (p, part) in c.parts) == expected["parts"]
     @test sort(c.unknown) == sort(expected["unknown"])
     @test c.stopped == get(expected, "stopped", false)
+    edits = edit_marks(c.manifest)
+    @test [Dict{String, Any}(k => get(m, k, nothing) for k in ("n", "what", "in_force", "undoable")) for m in edits] == get(expected, "edits", [])
+    @test is_edited(edits) == get(expected, "edited", false)
     if expected["opens"] != "kind"
         @test_throws PbrError load_results(path)
         return
@@ -193,7 +196,7 @@ end
 end
 
 using JulixBase: PbrWriter, add_part!, ResultsWriter, add_source!, write_table!, write_events!, write_parameters!,
-    write_log!, rewrite_results, element_ids
+    write_log!, rewrite_results, rewrite_pbr, element_ids
 using Base64: base64decode
 
 # The fixtures' JSON form to the values a caller gives
@@ -216,9 +219,22 @@ cell_value(v, type) = v === nothing ? missing : type == "f64" ? double(v) : type
 
 function write_case(case, out, form)
     given = read_json(joinpath(case, "input.json"))
-    if isdir(joinpath(case, "source"))  # a rewrite
-        source = joinpath(case, form == :folder ? "source" : "source.pbr")
-        rewrite_results(source, out; title = get(given, "title", nothing), add_view = from_json(given["add_view"]), form)
+    source = joinpath(case, form == :folder ? "source" : "source.pbr")
+    if haskey(given, "patch")  # a change that leaves a mark
+        who, patch = from_json(given["writer"]), from_json(given["patch"])
+        stamp = JulixBase.EDIT_STAMP[]
+        JulixBase.EDIT_STAMP[] = () -> (at = who["at"], via = who["via"], by = who["by"])
+        try
+            rewrite_results(source, out; form, (Symbol(k) => v for (k, v) in patch)...)
+        finally
+            JulixBase.EDIT_STAMP[] = stamp
+        end
+        return
+    elseif ispath(source)  # a rewrite that leaves none
+        rewrite_pbr(source, out; form, edit = m -> begin
+            m["title"] = given["title"]
+            push!(get!(() -> Any[], m["results"], "view"), from_json(given["add_view"]))
+        end)
         return
     end
     manifest = from_json(given["manifest"])
@@ -249,18 +265,10 @@ function write_case(case, out, form)
     close(w; form)
 end
 
-function write_fixture_cases()
-    out = Tuple{String, String}[]
-    for (name, case) in fixture_cases("write")
-        given = read_json(joinpath(case, "input.json"))
-        # Container 1.1 edit-mark write cases (edit, patch, undo, subset) are not written by ResultsWriter yet.
-        any(k -> haskey(given, k), ("edit", "patch", "undo", "subset")) && continue
-        push!(out, (name, case))
-    end
-    out
-end
+# What only the service and the C++ library make (api.md 2.4): a change of the data, its undo, a subset
+const NOT_WRITTEN = ("edit-data", "edit-twice", "edit-whole", "subset", "undo", "undo-whole")
 
-@testset "pbr: write $name" for (name, case) in write_fixture_cases()
+@testset "pbr: write $name" for (name, case) in filter(c -> !(first(c) in NOT_WRITTEN), fixture_cases("write"))
     want = files_of(joinpath(case, "folder"))
     mktempdir() do tmp
         for form in (:folder, :zip)

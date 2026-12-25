@@ -35,6 +35,8 @@ Results("runs/motor-step.pbr": 1 tables, 2 signals)
 - `r.hashes`: each part's hash against the manifest (`:ok`, `:wrong`, `:unchecked`). `r.unknown`: what a newer file
   added that this reader doesn't know (kept, and listed). `r.stopped`: a run that stopped while it wrote (a crash
   leaves the folder `.<name>.writing/`), read to its last whole row.
+- `r.edits`: the marks that changes left in the file, oldest first (who, when, what, a note), and `r.edited`: whether
+  its data was changed since the run.
 - `Results` is itself a table (Tables.jl) of its first table's columns; `JulixBase.results_table(r, "ctrl")` gives
   another, so `DataFrame(r)` works where DataFrames is loaded.
 
@@ -56,8 +58,11 @@ save_results("runs/step.pbr", (t = t, x = 1 .- exp.(-5t), u = ones(length(t)));
   integer `i64`, `Bool` `bool`, a string `text`; `missing` where a signal has no sample.
 - Several time bases: `save_results(path, Dict("main" => table, "ctrl" => table2))`, a table per rate.
 - `sources = [(path = "scripts/step.jl", text = read("scripts/step.jl", String))]`: copied in (plain text, up to 8 MiB
-  in all; a file with a NUL byte or not UTF-8 is listed by its hash only); `events`, `parameters`, `log`: their rows
-  (the log keeps its first 10 000 lines and its last 1 000, a line between them saying how many were left out).
+  in all; a file with a NUL byte, not UTF-8 or with a key in it is listed by its hash only); `events`, `parameters`,
+  `log`: their rows (the log keeps its first 10 000 lines and its last 1 000, a line between them saying how many were
+  left out).
+- What looks like a key, a token or a password in the log, the parameters or the solver's settings is written as
+  `[removed]`, and the log's last lines say how many there were and which sources weren't copied.
 - `manifest`: anything else the manifest carries (results.md), as a NamedTuple or Dict; by default the file says it
   was written by a script in this Julia (`[origin]`, `app = "script"`, `engine_version = "julia 1.11.7"`) on this
   machine (`[environment]`).
@@ -68,8 +73,9 @@ A run written as it goes: `w = JulixBase.ResultsWriter(path, manifest)`, then `r
 ["t", "x"])`, `push!(rows, [t, x])` per row, `close(w)`. Until it closes, the file is the folder `.<name>.writing/`
 beside it, itself a readable results file.
 
-`JulixBase.rewrite_results(path, path; title, add_view)` changes a title or the views and keeps everything else,
-what this library doesn't know included, as it was.
+`JulixBase.rewrite_results(path, path; title, description, views, add_view, note)` changes the title, the description or
+the views and keeps everything else, what this library doesn't know included, as it was. The change leaves a mark in
+the file (container.md 2.8) with who made it, when, your `note` and the values from before, which an app can put back.
 
 ## A station's run
 

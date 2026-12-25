@@ -223,7 +223,7 @@ function read_pbr_service(sock::AbstractString, path::AbstractString)
         throw(PbrRefused(:not_container, "$PBR_MANIFEST does not say format = \"paperboat\""))
     major, _ = major_minor(get(m, "version", nothing), "version")
     major > PBR_MAJOR &&
-        throw(PbrRefused(:version, "container $(m["version"]): this reader knows $PBR_VERSION; a newer Paperboat reads it";
+        throw(PbrRefused(:version, "container $(m["version"]): this reader knows $PBR_VERSION_READ; a newer Paperboat reads it";
                          needs = m["version"]))
     get(m, "kind", nothing) isa String || throw(PbrRefused(:not_container, "$PBR_MANIFEST has no kind"))
     kind, state, kind_version = m["kind"], get(m, "state", nothing), get(m, "kind_version", nothing)
