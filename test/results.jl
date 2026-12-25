@@ -122,7 +122,7 @@ end
         r = load_results(path)
         @test [e.text for e in r.log] ==
               [kept; last.(removed); "[removed]"; "[removed]"; "another block's output, in between"; "[removed]"; "[removed]";
-               "after the key"; "models/run.jl not copied: it holds what looks like a key";
+               "after the key"; "models/run.jl not copied: it holds what looks like a secret";
                "8 secrets removed"]  # the solver's, five in the log, two parameters
         @test r.log[end].wall == "2026-12-09T14:42:11Z" && r.log[end].source == "log"
         @test [p.value for p in r.parameters] == ["[removed]", "use [removed]", "2"]

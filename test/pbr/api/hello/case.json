@@ -29,7 +29,8 @@
           "features": [
             "difference",
             "export",
-            "import"
+            "import",
+            "runs"
           ],
           "limits": "@any"
         }

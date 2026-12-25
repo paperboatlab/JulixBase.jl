@@ -377,10 +377,26 @@ mutable struct TableRows
     types::Vector{String}
     io::IO
     rows::Int
+    texts::Dict{Int, NTuple{2, String}}  # by text column: its last cell, and what of it is written
+    removed::Int                         # the secrets left out: a text is looked at, and counted, as it changes
 end
+# a file the service writes has its secrets taken out, and counted, there
+TableRows(entry, ids, types, io) =
+    TableRows(entry, ids, types, io, 0, io isa SentRows ? Dict() : Dict(i => ("", "") for (i, ty) in enumerate(types) if ty == "text"), 0)
 function Base.push!(r::TableRows, row)
     length(row) == length(r.ids) || throw(PbrError("table $(r.entry["id"]): $(length(row)) values for $(length(r.ids)) columns"))
-    write(r.io, format_row(format_typed(v, ty) for (v, ty) in zip(row, r.types)))
+    cells = Union{Nothing, String}[format_typed(v, ty) for (v, ty) in zip(row, r.types)]
+    for (i, (given, kept)) in r.texts
+        cells[i] === nothing && continue
+        if cells[i] != given
+            given = cells[i]
+            kept, n = remove_secret_value(given, r.ids[i])
+            r.texts[i] = (given, kept)
+            r.removed += n
+        end
+        cells[i] = kept
+    end
+    write(r.io, format_row(cells))
     r.rows += 1
     r
 end
@@ -450,12 +466,11 @@ end
 
 """
 A results file on its way to the pbr service, which writes it from what it is sent (paperboat's docs/pbr/api.md 2.3) and
-shows it as being written meanwhile: a `ResultsWriter`'s in a session. `told`: the results' keys it had at the start.
+shows it as being written meanwhile: a `ResultsWriter`'s in a session.
 """
 struct SentFile
     file::ServiceFile
     id::String
-    told::OrderedDict{String, Any}
 end
 
 mutable struct ResultsWriter
@@ -467,10 +482,11 @@ mutable struct ResultsWriter
     w::Union{PbrWriter, SentFile}
     event_signals::Bool
     log::Union{Nothing, LogLines}
-    removed::Int                           # the secrets left out, and the wall time of the first one's line
-    removed_wall::Union{Nothing, String}
+    removed::Int                           # the secrets left out of the rows but a table's,
+    manifest_removed::Int                  # of the manifest, as it was last written,
+    removed_wall::Union{Nothing, String}   # and the wall time of the first log line one was left out of
     key_open::Bool                         # a private key goes on in the log's next line
-    not_copied::Vector{String}             # the sources that hold a key
+    not_copied::Vector{String}             # the sources that hold one
 end
 
 function _require_results_1_1!(w::ResultsWriter, reason::AbstractString)
@@ -501,27 +517,15 @@ function ResultsWriter(target::AbstractString, manifest = nothing; copy_limit::I
     results_doubles!(m)
     sent = isdir(target) ? nothing : send_file(target, m, given)  # the service makes zips only
     sent === nothing || return ResultsWriter(m, caller_kv, copy_limit, 0, OrderedDict{String, TableRows}(), sent,
-                                             false, nothing, 0, nothing, false, String[])
-    removed = without_secrets!(m)
-    ResultsWriter(m, caller_kv, copy_limit, 0, OrderedDict{String, TableRows}(), PbrWriter(target, m; kind = RESULTS),
-                  false, nothing, removed, nothing, false, String[])
+                                             false, nothing, 0, 0, nothing, false, String[])
+    said, removed = remove_secret_value(m)
+    ResultsWriter(m, caller_kv, copy_limit, 0, OrderedDict{String, TableRows}(), PbrWriter(target, said; kind = RESULTS),
+                  false, nothing, 0, removed, nothing, false, String[])
 end
 
-# The solver's settings without secrets: a program's own values go into them. How many were removed
-function without_secrets!(m::TomlTable)
-    solver, removed = sub_table(sub_table(m, "results"), "solver"), 0
-    for (k, v) in solver
-        v isa AbstractString || continue
-        solver[k], n = remove_secret_value(v, k)
-        removed += n
-    end
-    removed
-end
-
-# The manifest as it is now, to the file being written
+# The manifest as it is now, less its secrets, to the file being written
 function say_manifest!(w::ResultsWriter)
-    w.removed += without_secrets!(w.manifest)
-    w.w.manifest = w.manifest
+    w.w.manifest, w.manifest_removed = remove_secret_value(w.manifest)
     write_manifest(w.w)
 end
 
@@ -577,7 +581,7 @@ end
 function begin_table!(w::ResultsWriter, table_id, ids, columns = nothing)
     entry = table_entry!(w, table_id)
     types = column_types!(w, table_id, ids, columns)
-    w.tables[table_id] = TableRows(entry, ids, types, rows_io(w.w, w, entry, ids), 0)
+    w.tables[table_id] = TableRows(entry, ids, types, rows_io(w.w, w, entry, ids))
 end
 
 function rows_io(to::PbrWriter, w, entry, ids)
@@ -605,7 +609,7 @@ end
 
 """
 `add_source!(w, path, data; copied = nothing, role = nothing)`: a source that made the run (container.md 4.1): its hash
-and size in its `[[source]]` (added with `role` when the manifest has none for `path`); plain text without a key in it is
+and size in its `[[source]]` (added with `role` when the manifest has none for `path`); plain text without a secret in it is
 copied in, up to the writer's limit, to `copied` (`sources/<path>` by default).
 """
 function add_source!(w::ResultsWriter, path::AbstractString, data; copied = nothing, role = nothing)
@@ -623,7 +627,7 @@ function add_source!(w::ResultsWriter, path::AbstractString, data; copied = noth
     entry["sha256"] = "sha256:" * bytes2hex(SHA.sha256(bytes))
     entry["bytes"] = length(bytes)
     fits = is_plain_text(bytes) && w.copied + length(bytes) <= w.copy_limit
-    if fits && holds_key(bytes)
+    if fits && holds_secret(bytes, path)
         push!(w.not_copied, String(path))
         fits = false
     end
@@ -670,7 +674,16 @@ function write_events!(w::ResultsWriter, rows)
             foreach(row -> write(io, format_row([row; nothing])), before)
         end
     end
-    cells = [OrderedDict(h => _event_field(row, h) for h in EVENTS_HEADER_SIGNAL) for row in rows]
+    cells = [OrderedDict{String, Any}(h => _event_field(row, h) for h in EVENTS_HEADER_SIGNAL) for row in rows]
+    for row in cells
+        name = something(text_cell(row["name"]), "")
+        for h in ("kind", "name", "value", "note")
+            text = text_cell(row[h])
+            text === nothing && continue
+            row[h], n = remove_secret_value(text, h == "value" ? name : "")
+            w.removed += n
+        end
+    end
     write_rows!(w, "events.csv", "events", w.event_signals ? EVENTS_HEADER_SIGNAL : EVENTS_HEADER, cells,
                 (h, v) -> h == "t" ? format_typed(v, "f64") : h == "signal" && is_blank(v) ? nothing : text_cell(v))
 end
@@ -699,14 +712,19 @@ end
 """
 `write_parameters!(w, rows)`: parameters.csv, rows of `kind`, `name`, `value`, `type`, `unit`, `path`, `description`; more
 may follow. A value that isn't text is spelt as its type (given, or `f64` for a float, `i64` for an integer, `bool` for a
-Bool); a secret is removed.
+Bool).
 """
 function write_parameters!(w::ResultsWriter, rows)
     rows = _normalize_parameters(rows)
     w.w isa SentFile && return send_records(w.w, "parameters", rows, PARAMETERS_HEADER)
     for d in rows
-        (d["type"] == "text" && d["value"] !== nothing) || continue
-        d["value"], n = remove_secret_value(d["value"], something(text_cell(get(d, "name", nothing)), ""))
+        if d["type"] == "text" && d["value"] !== nothing
+            d["value"], n = remove_secret_value(d["value"], something(text_cell(get(d, "name", nothing)), ""))
+            w.removed += n
+        end
+        description = text_cell(get(d, "description", nothing))
+        description === nothing && continue
+        d["description"], n = remove_secret_value(description)
         w.removed += n
     end
     write_rows!(w, "parameters.csv", "parameters", PARAMETERS_HEADER, rows, (h, v) -> text_cell(v))
@@ -714,8 +732,8 @@ end
 
 """
 `write_log!(w, rows)`: log.csv, rows of `wall` (a `DateTime` in UTC, or its RFC 3339 text), `t`, `level`, `source`,
-`text`; more may follow. Secrets are removed, and past 11 000 lines the first 10 000 and the last 1 000 are kept, a line
-between them saying how many were left out (container.md 4.5, 5.6).
+`text`; more may follow. Past 11 000 lines the first 10 000 and the last 1 000 are kept, a line between them saying how
+many were left out (container.md 4.5).
 """
 function write_log!(w::ResultsWriter, rows)
     w.w isa SentFile && return send_records(w.w, "log", collect(rows), LOG_HEADER)
@@ -753,15 +771,16 @@ function Base.close(w::ResultsWriter; form::Symbol = :zip)
     w.w isa SentFile && return finish_sent(w.w, w, form)
     uses_results_1_1(w.manifest) && _require_results_1_1!(w, "Results 1.1 signal keys (labels, start_date)")
     say_manifest!(w)
-    if w.removed > 0 || !isempty(w.not_copied)
+    removed = w.removed + w.manifest_removed + sum(rows -> rows.removed, values(w.tables); init = 0)
+    if removed > 0 || !isempty(w.not_copied)
         log_lines!(w)
     end
     w.log === nothing || w.log.left_out == 0 || cut_log!(w.log)
     created = format_time(w.manifest["created"])
     for path in w.not_copied
-        own_line(w.log, created, "$path not copied: it holds what looks like a key")
+        own_line(w.log, created, "$path not copied: it holds what looks like a secret")
     end
-    w.removed > 0 && own_line(w.log, something(w.removed_wall, created), "$(w.removed) secret$(w.removed == 1 ? "" : "s") removed")
+    removed > 0 && own_line(w.log, something(w.removed_wall, created), "$removed secret$(removed == 1 ? "" : "s") removed")
     close(w.w; form)
 end
 
@@ -780,11 +799,10 @@ function send_file(target, m, given)
     file === nothing && return nothing
     try
         said_first = said_manifest(m)
-        told = said_first["results"]
-        delete!(told, "table"), delete!(told, "signal")  # told as each table begins
+        delete!(said_first["results"], "table"), delete!(said_first["results"], "signal")  # told as each table begins
         foreach(s -> delete!(s, "copied"), get(said_first, "source", ()))  # told at the end, with what was copied
         answer = ask(file, "POST", "write"; body = OrderedDict("kind" => "results", "path" => file.path, "manifest" => said_first))
-        SentFile(file, String(JSON3.read(answer).id), told)
+        SentFile(file, String(JSON3.read(answer).id))
     catch e
         e isa Union{Unsaid, ServiceGone} || rethrow()
         nothing
@@ -845,10 +863,8 @@ function finish_sent(to::SentFile, w, form)
     foreach(flush, values(w.tables))
     created = w.manifest["created"]
     isempty(w.not_copied) || write_log!(w, [(wall = created, t = nothing, level = "info", source = "log",
-                                             text = "$path not copied: it holds what looks like a key") for path in w.not_copied])
-    m = said_manifest(w.manifest)
-    filter!(((k, v),) -> !isequal(v, get(to.told, k, nothing)), m["results"])  # what was told already isn't said again
-    send(to, "/finish", OrderedDict("manifest" => m))
+                                             text = "$path not copied: it holds what looks like a secret") for path in w.not_copied])
+    send(to, "/finish", OrderedDict("manifest" => said_manifest(w.manifest)))
     if form == :folder  # the service makes zips only: the folder is made of its zip here
         parent, name = splitdir(abspath(to.file.given))
         made = joinpath(parent, ".$name.zipped")
@@ -1195,7 +1211,7 @@ function rewrite_results(source::AbstractString, target::AbstractString; title =
     # one key set, or removed when `value` is empty; a change only when the manifest then differs
     put!(ks, value, word) = begin
         before = deepcopy(m)
-        put_keys!(m, ks, value)
+        put_keys!(m, ks, remove_secret_value(value)[1])
         results_doubles!(m)
         if isempty(value)
             table = length(ks) == 1 ? m : m[ks[1]]
@@ -1212,6 +1228,7 @@ function rewrite_results(source::AbstractString, target::AbstractString; title =
         put!(("results", "view"), shown, "views")
     end
     isempty(changed) && ispath(target) && samefile(source, target) && return target
+    note === nothing || (note = remove_secret_value(String(note))[1])
     add = isempty(changed) ? Dict{String, Any}() : mark_meta!(c, m, changed; app, app_version, note)
     rewrite_pbr(source, target; form, add, edit = manifest -> begin
         empty!(manifest)
