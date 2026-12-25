@@ -11,14 +11,20 @@ integrate. For optimization use [CasADiNative.jl](https://github.com/casadi/CasA
 
 ## Use
 
-In a Julix session, beside [JulixPlot.jl](https://github.com/paperboatlab/JulixPlot.jl):
+JulixBase comes with Julix, as [JulixPlot.jl](https://github.com/paperboatlab/JulixPlot.jl) does: inside Julix there
+is nothing to add.
 
 ```julia
-using Pkg; Pkg.add(url = "https://github.com/paperboatlab/JulixBase.jl", rev = "main")
 using JulixBase
 
 clear()
 simulate(graph; duration=5) # graph.run request for a Paperboat station
+```
+
+Only for Julia without Julix, add it from this repository:
+
+```julia
+using Pkg; Pkg.add(url = "https://github.com/paperboatlab/JulixBase.jl", rev = "main")
 ```
 
 ## Stations
