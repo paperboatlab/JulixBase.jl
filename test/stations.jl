@@ -115,6 +115,122 @@ f64(bits::UInt64) = vcat(0x44, reinterpret(UInt8, [bits]))
     close(inst)
 end
 
+# A module by hand that reaches for files: `read(path)` is a file's first four bytes (-1: it doesn't open), `open(path,
+# oflags, rights)` and `unlink(path)` are WASI's errno, on folder 3, the first the module is given. As a station, its
+# pb_open succeeds only if it can read model.json beside its descriptor, as an Articula station does.
+sleb(n) = (out = UInt8[]; while true; b = UInt8(n & 0x7f); n >>= 7
+    (n == 0 && b & 0x40 == 0) || (n == -1 && b & 0x40 != 0) ? (push!(out, b); return out) : push!(out, b | 0x80); end)
+int(n) = vcat(0x41, sleb(n))
+const I32, I64 = 0x7f, 0x7e
+ftype(params, results) = vcat(0x60, wvec([[p] for p in params]), wvec([[r] for r in results]))
+function file_module()
+    types = [ftype([], []), ftype([], [I32]), ftype([I32], [I32]), ftype([I32], []), ftype([I32, I32], [I32]),
+             ftype([I32, I32, I32, I32, I32, I64, I64, I32, I32], [I32]), ftype([I32, I32, I32, I32], [I32]),
+             ftype([I32, I32, I32], [I32])]
+    imported = ["path_open" => 5, "fd_read" => 6, "path_unlink_file" => 7]  # functions 0, 1, 2
+    get(i) = UInt8[0x20, i]
+    store = UInt8[0x36, 0x02, 0x00]
+    load = UInt8[0x28, 0x02, 0x00]
+    own = [  # functions 3, 4, ...: name, type, body
+        ("_initialize", 0, UInt8[]),
+        ("open", 6, vcat(int(3), int(1), get(0), get(1), get(2), get(3), 0xad, 0x42, 0x00, int(0), int(8), 0x10, 0x00)),
+        ("read", 4, vcat(get(0), get(1), int(0), int(2), 0x10, 0x04,  # open, to read
+                         0x04, I32, int(-1), 0x05,
+                         int(16), int(32), store, int(20), int(4), store,  # one buffer of 4 bytes at 32
+                         int(8), load, int(16), int(1), int(24), 0x10, 0x01, 0x1a, int(32), load, 0x0b)),
+        ("unlink", 4, vcat(int(3), get(0), get(1), 0x10, 0x02)),
+        ("pb_abi", 1, int(3)),
+        ("pb_alloc", 2, int(4096)),
+        ("pb_free", 3, UInt8[]),
+        ("pb_open", 4, vcat(int(100), int(10), 0x10, 0x05, int(-1), 0x46, 0x04, I32, int(-4), 0x05, int(0), 0x0b)),
+        ("pb_error", 1, int(0)),
+    ]
+    wasm(section(1, types),
+         section(2, [vcat(wname("wasi_snapshot_preview1"), wname(n), 0x00, UInt8(t)) for (n, t) in imported]),
+         section(3, [[UInt8(t)] for (_, t, _) in own]),
+         section(5, [UInt8[0x00, 0x01]]),
+         section(7, vcat([vcat(wname("memory"), 0x02, 0x00)],
+                         [vcat(wname(n), 0x00, UInt8(i + 2)) for (i, (n, _, _)) in enumerate(own)])),
+         section(10, [code(body) for (_, _, body) in own]),
+         section(11, [vcat(0x00, int(100), 0x0b, leb(10), codeunits("model.json"))]))
+end
+
+@testset "a station's module reads its package's files, and nothing else" begin
+    Z = JulixBase.ZipArchives
+    with_path(f, inst, path) = (at = 200; copyto!(JulixBase.memory(inst), at + 1, codeunits(path));
+                                f(Int32(at), Int32(sizeof(path))))
+    read4(inst, path) = with_path((a, n) -> JulixBase.i32(inst, "read", a, n), inst, path)
+    open_(inst, path, oflags, rights) =
+        with_path((a, n) -> JulixBase.i32(inst, "open", a, n, Int32(oflags), Int32(rights)), inst, path)
+    unlink(inst, path) = with_path((a, n) -> JulixBase.i32(inst, "unlink", a, n), inst, path)
+    four(s) = reinterpret(Int32, Vector{UInt8}(codeunits(s))[1:4])[1]
+    creat, trunc, to_read, to_write = 1, 8, 2, 64  # WASI's oflags and rights
+
+    bytes = file_module()
+    function pack(path, files; link = nothing)
+        all = vcat(["station.wasm" => bytes], [n => Vector{UInt8}(codeunits(d)) for (n, d) in files])
+        listed = link === nothing ? all : vcat(all, [first(link) => Vector{UInt8}(codeunits(last(link)))])
+        hex(d) = bytes2hex(JulixBase.SHA.sha256(d))
+        meta = Dict("format" => 0, "name" => "reads", "module" => Dict("path" => "station.wasm", "sha256" => hex(bytes), "abi" => 3),
+                    "files" => [Dict("path" => n, "sha256" => hex(d)) for (n, d) in listed])
+        Z.ZipWriter(open(path, "w"); own_io = true, check_names = false) do w  # it writes no link otherwise
+            Z.zip_writefile(w, "PACKAGE.json", codeunits(JSON3.write(meta)))
+            for (n, d) in all
+                Z.zip_writefile(w, n, d)
+            end
+            link === nothing || Z.zip_symlink(w, last(link), first(link))
+        end
+        path
+    end
+
+    dir = mktempdir()
+    files = ["descriptor.toml" => "[station]\n", "model.json" => "{\"m\": 1}\n", "data/in.txt" => "data\n"]
+    st = JulixBase.load_station(pack(joinpath(dir, "reads.pst"), files))
+    @test read4(st.instance, "model.json") == four("{\"m\"")
+    @test read4(st.instance, "data/in.txt") == four("data")
+    @test open_(st.instance, "model.json", 0, to_read) == 0
+    # it can't write: not into a file, not a new one, not by emptying or removing one
+    @test open_(st.instance, "model.json", 0, to_write) != 0
+    @test open_(st.instance, "new.txt", creat, to_write) != 0
+    @test open_(st.instance, "model.json", trunc, to_write) != 0
+    @test unlink(st.instance, "model.json") != 0
+    @test read4(st.instance, "model.json") == four("{\"m\"")
+    @test read4(st.instance, "new.txt") == -1
+    # without the file it needs, it doesn't open
+    @test_throws "pb_open: failed" JulixBase.load_station(pack(joinpath(dir, "bare.pst"), ["descriptor.toml" => "[station]\n"]))
+
+    # nothing outside its folder: not above it, not by an absolute path, not through a link
+    root = mktempdir()
+    write(joinpath(root, "secret.txt"), "secret")
+    folder = mkdir(joinpath(root, "station"))
+    write(joinpath(folder, "here.txt"), "here")
+    inst = JulixBase.Instance(JulixBase.load_module(bytes; cache = nothing); folder)
+    @test read4(inst, "here.txt") == four("here")
+    @test read4(inst, "../secret.txt") == -1
+    @test read4(inst, joinpath(root, "secret.txt")) == -1
+    if !Sys.iswindows()
+        symlink("../secret.txt", joinpath(folder, "up"))
+        symlink(joinpath(root, "secret.txt"), joinpath(folder, "abs"))
+        @test read4(inst, "up") == -1
+        @test read4(inst, "abs") == -1
+    end
+    close(inst)
+    # without a folder it is given none
+    inst = JulixBase.Instance(JulixBase.load_module(bytes; cache = nothing))
+    @test read4(inst, "here.txt") == -1
+    close(inst)
+
+    # the folder is private, a link in the package is a plain file in it, and no name leads out of it
+    linked = JulixBase.read_pst(pack(joinpath(dir, "linked.pst"), files; link = "link" => "../secret.txt"))
+    made = JulixBase.station_folder(linked.files, "linked.pst")
+    @test !islink(joinpath(made, "link")) && read(joinpath(made, "link"), String) == "../secret.txt"
+    @test read(joinpath(made, "data", "in.txt"), String) == "data\n"
+    Sys.iswindows() || @test filemode(made) & 0o777 == 0o700
+    for name in ("../out", "a/../../out", "/tmp/out", "a//b", "./a", "a/")
+        @test_throws "has no name inside the package" JulixBase.station_folder(Dict(name => UInt8[]), "x.pst")
+    end
+end
+
 @testset "the precompile cache" begin
     root = mktempdir()
     wasm = JulixBase.read_pst(station_path("Tank")).wasm
