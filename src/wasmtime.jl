@@ -22,7 +22,8 @@ const FUNCTIONS = (
     :wasmtime_module_new, :wasmtime_module_delete, :wasmtime_module_serialize, :wasmtime_module_deserialize,
     :wasmtime_linker_new, :wasmtime_linker_delete, :wasmtime_linker_define_wasi,
     :wasmtime_linker_define_func_unchecked, :wasmtime_linker_instantiate,
-    :wasi_config_new, :wasi_config_inherit_stderr, :wasmtime_context_set_wasi,
+    :wasi_config_new, :wasi_config_delete, :wasi_config_inherit_stderr, :wasi_config_preopen_dir,
+    :wasmtime_context_set_wasi,
     :wasmtime_instance_export_get, :wasmtime_func_call_unchecked, :wasmtime_extern_delete,
     :wasmtime_memory_data, :wasmtime_memory_data_size,
     :wasm_functype_new, :wasm_functype_delete, :wasm_valtype_new, :wasm_valtype_vec_new, :wasm_valtype_vec_new_empty,
@@ -251,8 +252,9 @@ function functype(params, results)
 end
 
 """
-An instance of a station module in a store of its own: WASI with stderr only (no files, environment, arguments or
-network), the station host's imports from `paperboat_host`, the 1 GiB limit. One thread.
+An instance of a station module in a store of its own: WASI with stderr, the clocks and, read only as `/`, `folder`
+when one is given (no environment, arguments or network), the station host's imports from `paperboat_host`, the 1 GiB
+limit. One thread.
 """
 mutable struct Instance
     mod::WasmModule
@@ -301,12 +303,16 @@ function define(linker, name, params, results, cb, env)
 end
 
 # `limit = false` leaves the store Wasmtime's own limits (the tests' unlimited store); a station's is always limited
-function Instance(m::WasmModule; limit::Bool = true)
+function Instance(m::WasmModule; limit::Bool = true, folder::Union{Nothing, String} = nothing)
     store = @wt wasmtime_store_new(Ptr{Cvoid}, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}), m.engine.ptr, C_NULL, C_NULL)
     context = @wt wasmtime_store_context(Ptr{Cvoid}, (Ptr{Cvoid},), store)
     limit && limit_memory!(store, STATION_MEMORY)
     wasi = @wt wasi_config_new(Ptr{Cvoid}, ())
     @wt wasi_config_inherit_stderr(Cvoid, (Ptr{Cvoid},), wasi)
+    if folder !== nothing && !@wt(wasi_config_preopen_dir(Bool, (Ptr{Cvoid}, Cstring, Cstring, Bool), wasi, folder, "/", false))
+        @wt wasi_config_delete(Cvoid, (Ptr{Cvoid},), wasi)
+        throw(WasmtimeError("can't give the station's module its folder $folder"))
+    end
     check(@wt(wasmtime_context_set_wasi(Ptr{Cvoid}, (Ptr{Cvoid}, Ptr{Cvoid}), context, wasi)), "wasi")
     linker = @wt wasmtime_linker_new(Ptr{Cvoid}, (Ptr{Cvoid},), m.engine.ptr)
     inst = Instance(m, store, context, linker, zeros(UInt64, 4), zeros(UInt64, 8), Dict{String, Vector{UInt64}}(),

@@ -19,7 +19,8 @@ Base.showerror(io::IO, e::StationError) = print(io, "StationError: ", e.msg)
 
 """
 A station package loaded: its module in Wasmtime, opened on its descriptor. Loaded once per file (by its path and
-sha256); every `StationSystem` made from it shares the instance.
+sha256); every `StationSystem` made from it shares the instance. The module reads the package's files, read only, as
+its folder `/`, as it does in Paperboat.
 """
 mutable struct Station
     path::String
@@ -121,6 +122,24 @@ function read_pst(path::AbstractString)
     (; bytes, meta, files, wasm, abi, descriptor = String(copy(files["descriptor.toml"])))
 end
 
+# The package's files in a folder of their own, which the module sees as `/`, as Paperboat's station host gives it the
+# station's folder: a private temporary one, removed when Julia ends. Every file written is a plain one (a link in the
+# zip is a file that holds its target's name) and no name leads out of the folder.
+function station_folder(files::AbstractDict, path::AbstractString)
+    bad = Sys.iswindows() ? ('\\', ':', '\0') : ('\0',)
+    for rel in keys(files)
+        all(p -> !(p in ("", ".", "..")) && !any(in(bad), p), split(rel, '/')) ||
+            throw(StationError("$path: its file $(repr(rel)) has no name inside the package"))
+    end
+    dir = mktempdir(; prefix = "julixbase-station-")  # 0700
+    for (rel, data) in files
+        file = joinpath(dir, split(rel, '/')...)
+        mkpath(dirname(file))
+        write(file, data)
+    end
+    dir
+end
+
 """
     load_station(path) -> Station
 
@@ -132,7 +151,7 @@ function load_station(path::AbstractString)
     sha = bytes2hex(SHA.sha256(pst.bytes))
     get!(STATIONS, (full, sha)) do
         m = load_module(pst.wasm)
-        inst = Instance(m)
+        inst = Instance(m; folder = station_folder(pst.files, full))
         abi = i32(inst, "pb_abi")
         abi in ABIS || throw(StationError("$path: its module says ABI $abi"))
         abi == pst.abi || throw(StationError("$path: PACKAGE.json declares ABI $(pst.abi), but its module says ABI $abi"))
