@@ -18,7 +18,7 @@ const PBR_VERSION = "1.0"        # what a new file says: a writer writes the low
 const PBR_VERSION_READ = "1.1"   # the container's spec this library knows; an edit mark makes a file 1.1
 const PBR_MAJOR = 1
 const PBR_MANIFEST = "manifest.toml"
-const PBR_MANIFEST_LIMIT = 1 << 20
+const PBR_MANIFEST_LIMIT = 16 << 20  # about 100,000 variables with their units and descriptions
 const PBR_MARK = ".writer"          # in a run's folder while a writer writes into it (hold_mark); no part
 
 """A container, a part or a value that breaks the container's rules (container.md)."""
@@ -852,7 +852,7 @@ function read_pbr(path::AbstractString)
         z, entries = form == :folder ? (nothing, folder_entries(source, at)) : zip_entries(source)
     end
     raw = raw_bytes(z, entries, PBR_MANIFEST)
-    length(raw) > PBR_MANIFEST_LIMIT && throw(PbrRefused(:not_container, "$PBR_MANIFEST is over 1 MiB"))
+    length(raw) > PBR_MANIFEST_LIMIT && throw(PbrRefused(:not_container, "$PBR_MANIFEST is over 16 MiB"))
     m = try
         read_toml(String(raw))
     catch e
@@ -1258,7 +1258,7 @@ end
 function write_manifest(w::PbrWriter, state = "writing", parts = nothing)
     parts === nothing && (parts = Any[copy(e) for e in [collect(values(w.listed_as_is)); collect(values(w.parts))]])
     text = dump_manifest(full_manifest(w, state, parts); kind = w.kind)
-    ncodeunits(text) > PBR_MANIFEST_LIMIT && throw(PbrError("the manifest is over 1 MiB"))
+    ncodeunits(text) > PBR_MANIFEST_LIMIT && throw(PbrError("the manifest is over 16 MiB"))
     write(joinpath(w.folder, PBR_MANIFEST), text)
     nothing
 end

@@ -418,6 +418,19 @@ end
     end
 end
 
+@testset "pbr: a manifest holds up to 16 MiB" begin
+    mktempdir() do tmp
+        manifest(n) = (kind = "results", kind_version = "1.0", created = PbrTime("2026-12-09T14:42:09Z"), note = "x"^n)
+        out = joinpath(tmp, "large.pbr")
+        close(PbrWriter(out, manifest(2 << 20)))
+        @test length(read_pbr(out).manifest["note"]) == 2 << 20
+        @test_throws PbrError("the manifest is over 16 MiB") PbrWriter(joinpath(tmp, "too-large.pbr"), manifest(16 << 20))
+        folder = mkpath(joinpath(tmp, "by-hand"))
+        write(joinpath(folder, "manifest.toml"), "#"^((16 << 20) + 1))
+        @test_throws "manifest.toml is over 16 MiB" read_pbr(folder)
+    end
+end
+
 @testset "pbr: the manifest's TOML" begin
     m = JulixBase.read_toml("""
         # a comment
